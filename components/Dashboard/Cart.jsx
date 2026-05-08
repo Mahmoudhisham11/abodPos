@@ -1,0 +1,1167 @@
+'use client';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { db } from '@/app/firebase';
+import { collection, getDocs, query, where, addDoc, updateDoc, doc, getDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { HiOutlineSearch, HiOutlinePlus, HiOutlineMinus, HiOutlineTrash, HiDotsVertical } from 'react-icons/hi';
+import { HiOutlineShoppingCart } from 'react-icons/hi2';
+import { HiOutlineCube } from 'react-icons/hi';
+import styles from './Cart.module.css';
+
+export default function Cart({ onInvoiceSaved }) {
+  const router = useRouter();
+  const [products, setProducts] = useState([]);
+  const [filteredProducts, setFilteredProducts] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cartItems, setCartItems] = useState([]);
+  const [showDiscountModal, setShowDiscountModal] = useState(false);
+  /** قيم الخصم كما يكتبها المستخدم في نافذة الخصم (نص حر؛ التحقق عند blur أو الإغلاق) */
+  const [discountDrafts, setDiscountDrafts] = useState({});
+  const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [walletNumber, setWalletNumber] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [walletNumbers, setWalletNumbers] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
+  const notificationTimerRef = useRef(null);
+
+  const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
+
+  // جلب المنتجات من Firebase
+  const fetchProducts = async () => {
+    if (!shop) return;
+
+    try {
+      const q = query(collection(db, 'products'), where('shop', '==', shop));
+      const snapshot = await getDocs(q);
+      const productsList = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+
+      setProducts(productsList);
+      setFilteredProducts(productsList);
+    } catch (error) {
+      console.error('Error fetching products:', error);
+      showNotification('❌ حدث خطأ أثناء جلب المنتجات', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const fetchWalletNumbers = async () => {
+    if (!shop) return;
+
+    try {
+      const q = query(collection(db, 'numbers'), where('shop', '==', shop));
+      const snapshot = await getDocs(q);
+      const numbers = snapshot.docs
+        .map((item) => (item.data()?.phone || '').toString().trim())
+        .filter(Boolean);
+
+      const uniqueNumbers = [...new Set(numbers)];
+      setWalletNumbers(uniqueNumbers);
+    } catch (error) {
+      console.error('Error fetching wallet numbers:', error);
+      setWalletNumbers([]);
+    }
+  };
+
+  useEffect(() => {
+    if (shop) {
+      fetchProducts();
+      fetchWalletNumbers();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop]);
+
+  // البحث في المنتجات وإضافة المنتج تلقائياً عند المطابقة التامة
+  useEffect(() => {
+    if (!searchQuery.trim() || products.length === 0) {
+      return;
+    }
+
+    const normalizedQuery = searchQuery.trim();
+    const lowerQuery = normalizedQuery.toLowerCase();
+    const firstChar = normalizedQuery.charAt(0);
+    const isCodeSearch = /\d/.test(firstChar);
+
+    // لو بدأ برقم نطابق بالكود، ولو بدأ بحرف نطابق بالاسم
+    const exactMatch = products.find(product => {
+      const productCode = product.code?.toString() || '';
+      const productName = product.name?.toLowerCase() || '';
+      return isCodeSearch ? productCode === normalizedQuery : productName === lowerQuery;
+    });
+
+    // إذا وُجد منتج واحد مطابق تماماً، إضافته تلقائياً
+    if (exactMatch) {
+      addToCart(exactMatch);
+      setSearchQuery('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, products]);
+
+  const productSearchOptions = useMemo(() => {
+    if (!products.length) return [];
+    const normalizedQuery = searchQuery.trim();
+    if (!normalizedQuery) {
+      return products.map((product) => ({
+        id: product.id,
+        value: `${product.code || ''} - ${product.name || ''}`
+      }));
+    }
+
+    const firstChar = normalizedQuery.charAt(0);
+    const isCodeSearch = /\d/.test(firstChar);
+    const lowered = normalizedQuery.toLowerCase();
+
+    return products
+      .filter((product) => {
+        const code = product.code?.toString() || '';
+        const name = product.name?.toLowerCase() || '';
+        return isCodeSearch ? code.includes(normalizedQuery) : name.includes(lowered);
+      })
+      .map((product) => ({
+        id: product.id,
+        value: isCodeSearch ? (product.code?.toString() || '') : (product.name || '')
+      }));
+  }, [products, searchQuery]);
+
+  // إخفاء الإشعار تلقائياً
+  useEffect(() => {
+    if (notification.show) {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+      }
+
+      notificationTimerRef.current = setTimeout(() => {
+        setNotification({ show: false, message: '', type: 'success' });
+        notificationTimerRef.current = null;
+      }, 1500);
+
+      return () => {
+        if (notificationTimerRef.current) {
+          clearTimeout(notificationTimerRef.current);
+          notificationTimerRef.current = null;
+        }
+      };
+    }
+  }, [notification.show]);
+
+  // عند فتح نافذة الخصم: إعادة تهيئة المسودات حسب العربة (فارغ بدل 0)
+  useEffect(() => {
+    if (!showDiscountModal) return;
+    setDiscountDrafts(
+      Object.fromEntries(
+        cartItems.map((item) => {
+          const d = item.itemDiscount || 0;
+          return [item.id, d > 0 ? String(d) : ''];
+        })
+      )
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showDiscountModal]);
+
+  const showNotification = (message, type = 'success') => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+      notificationTimerRef.current = null;
+    }
+    setNotification({ show: true, message, type });
+  };
+
+  // إضافة منتج للـ cart
+  const addToCart = (product) => {
+    const existingItem = cartItems.find(item => item.id === product.id);
+
+    if (existingItem) {
+      // إذا كان المنتج موجود، زيادة الكمية
+      const newQuantity = existingItem.quantity + 1;
+      if (newQuantity > product.quantity) {
+        showNotification('❌ الكمية المطلوبة أكبر من الكمية المتاحة في المخزن', 'error');
+        return;
+      }
+      updateQuantity(product.id, newQuantity);
+    } else {
+      // إضافة منتج جديد
+      if (product.quantity < 1) {
+        showNotification('❌ المنتج غير متوفر في المخزن', 'error');
+        return;
+      }
+      setCartItems([...cartItems, { ...product, quantity: 1, itemDiscount: 0 }]);
+      showNotification('✅ تم إضافة المنتج للعربة', 'success');
+    }
+  };
+
+  // تحديث كمية منتج
+  const updateQuantity = (productId, newQuantity) => {
+    if (newQuantity < 0) return;
+
+    const product = products.find(p => p.id === productId);
+    if (!product) return;
+
+    if (newQuantity > product.quantity) {
+      showNotification('❌ الكمية المطلوبة أكبر من الكمية المتاحة في المخزن', 'error');
+      return;
+    }
+
+    if (newQuantity === 0) {
+      removeFromCart(productId);
+      return;
+    }
+
+    setCartItems(cartItems.map(item =>
+      item.id === productId ? { ...item, quantity: newQuantity, itemDiscount: item.itemDiscount || 0 } : item
+    ));
+  };
+
+  // حذف منتج من الـ cart
+  const removeFromCart = (productId) => {
+    setCartItems(cartItems.filter(item => item.id !== productId));
+    showNotification('✅ تم حذف المنتج من العربة', 'success');
+  };
+
+  // إعادة تعيين الطلب (Reset Order)
+  const handleResetOrder = () => {
+    if (cartItems.length === 0) return;
+    setCartItems([]);
+    setCustomerName('');
+    setCustomerPhone('');
+    setWalletNumber('');
+    setPaymentMethod('cash');
+    setPaidAmount('');
+    showNotification('✅ تم إعادة تعيين الطلب', 'success');
+  };
+
+  /** أقصى خصم مسموح للقطعة الواحدة (ج.م) — السعر النهائي لا يقل عن سعر الجملة */
+  const getMaxDiscountPerUnit = (item) => {
+    const sell = Number(item.sellPrice) || 0;
+    const buy = Number(item.buyPrice) || 0;
+    return Math.max(0, sell - buy);
+  };
+
+  const calculateGrossRetailSubtotal = () =>
+    cartItems.reduce((sum, item) => sum + (Number(item.sellPrice) || 0) * item.quantity, 0);
+
+  const calculateWholesaleSubtotal = () =>
+    cartItems.reduce((sum, item) => sum + (Number(item.buyPrice) || 0) * item.quantity, 0);
+
+  /** مجموع أقصى خصم مسموح للفاتورة = فرق إجمالي البيع عن إجمالي الجملة (عند sell ≥ buy لكل سطر) */
+  const calculateMaxAllowedTotalDiscount = () =>
+    cartItems.reduce((sum, item) => sum + getMaxDiscountPerUnit(item) * item.quantity, 0);
+
+  // حساب إجمالي منتج بعد خصمه
+  const calculateItemTotal = (item) => {
+    const finalPrice = item.sellPrice - (item.itemDiscount || 0);
+    return finalPrice * item.quantity;
+  };
+
+  // حساب الربح من منتج
+  const calculateProfit = (item) => {
+    const finalPrice = item.sellPrice - (item.itemDiscount || 0);
+    const profitPerUnit = finalPrice - (item.buyPrice || 0);
+    return profitPerUnit * item.quantity;
+  };
+
+  // حساب مجموع أرباح جميع المنتجات
+  const calculateTotalProfit = () => {
+    return cartItems.reduce((sum, item) => sum + calculateProfit(item), 0);
+  };
+
+  // حساب الإجمالي قبل الخصم
+  const calculateSubtotal = () => {
+    return cartItems.reduce((sum, item) => sum + calculateItemTotal(item), 0);
+  };
+
+  // حساب إجمالي الخصم من جميع المنتجات
+  const calculateTotalDiscount = () => {
+    return cartItems.reduce((sum, item) => sum + (item.itemDiscount || 0) * item.quantity, 0);
+  };
+
+  // حساب الضريبة (يمكن تعديلها لاحقاً)
+  const calculateTax = () => {
+    return 0; // حالياً لا توجد ضريبة
+  };
+
+  // حساب الإجمالي بعد الخصم (لا يوجد خصم عام الآن)
+  const calculateTotal = () => {
+    const subtotal = calculateSubtotal();
+    const tax = calculateTax();
+    return subtotal + tax;
+  };
+
+  const parseDiscountInput = (str) => {
+    const t = String(str ?? '').trim().replace(',', '.');
+    if (t === '') return { empty: true, num: 0 };
+    const num = parseFloat(t);
+    if (!Number.isFinite(num)) return { empty: false, num: NaN };
+    return { empty: false, num };
+  };
+
+  const revertDraftFromCart = (item) => {
+    const d = item.itemDiscount || 0;
+    setDiscountDrafts((prev) => ({ ...prev, [item.id]: d > 0 ? String(d) : '' }));
+  };
+
+  /** التحقق من كل المسودات وتطبيقها على العربة؛ false = رفض الإغلاق */
+  const validateAndCommitDiscountDrafts = () => {
+    const nextDiscounts = {};
+    for (const item of cartItems) {
+      const { empty, num } = parseDiscountInput(discountDrafts[item.id]);
+      const maxPu = getMaxDiscountPerUnit(item);
+      if (empty) {
+        nextDiscounts[item.id] = 0;
+        continue;
+      }
+      if (Number.isNaN(num)) {
+        showNotification('❌ أدخل قيمة خصم رقمية صحيحة', 'error');
+        return false;
+      }
+      if (num < 0) {
+        showNotification('❌ الخصم لا يمكن أن يكون سالباً', 'error');
+        return false;
+      }
+      if (num > maxPu + 1e-9) {
+        showNotification(
+          `❌ خصم «${item.name}» يتجاوز الحد المسموح (${formatNumber(maxPu)} ج.م للقطعة). الخصم لم يُطبَّق.`,
+          'error'
+        );
+        return false;
+      }
+      nextDiscounts[item.id] = num;
+    }
+    setCartItems((prev) =>
+      prev.map((i) => ({ ...i, itemDiscount: nextDiscounts[i.id] ?? 0 }))
+    );
+    return true;
+  };
+
+  const tryCloseDiscountModal = () => {
+    if (validateAndCommitDiscountDrafts()) {
+      setShowDiscountModal(false);
+    }
+  };
+
+  const handleDiscountDraftChange = (productId, value) => {
+    setDiscountDrafts((prev) => ({ ...prev, [productId]: value }));
+  };
+
+  /** عند مغادرة الحقل: تطبيق الخصم إن كان صالحاً، وإلا إشعار وإرجاع المسودة دون تغيير العربة */
+  const handleDiscountBlur = (item) => {
+    const { empty, num } = parseDiscountInput(discountDrafts[item.id]);
+    const maxPu = getMaxDiscountPerUnit(item);
+    if (empty) {
+      setCartItems((prev) =>
+        prev.map((i) => (i.id === item.id ? { ...i, itemDiscount: 0 } : i))
+      );
+      setDiscountDrafts((prev) => ({ ...prev, [item.id]: '' }));
+      return;
+    }
+    if (Number.isNaN(num)) {
+      showNotification('❌ قيمة الخصم غير صالحة', 'error');
+      revertDraftFromCart(item);
+      return;
+    }
+    if (num < 0) {
+      showNotification('❌ الخصم لا يمكن أن يكون سالباً', 'error');
+      revertDraftFromCart(item);
+      return;
+    }
+    if (num > maxPu + 1e-9) {
+      showNotification(
+        `❌ الخصم يتجاوز الحد (${formatNumber(maxPu)} ج.م للقطعة). لم يُطبَّق.`,
+        'error'
+      );
+      revertDraftFromCart(item);
+      return;
+    }
+    setCartItems((prev) =>
+      prev.map((i) => (i.id === item.id ? { ...i, itemDiscount: num } : i))
+    );
+    setDiscountDrafts((prev) => ({ ...prev, [item.id]: num === 0 ? '' : String(num) }));
+  };
+
+  /** معاينة سعر القطعة من المسودة إن كانت رقماً صالحاً ضمن الحد، وإلا من العربة */
+  const getPreviewDiscountPerUnit = (item) => {
+    const maxPu = getMaxDiscountPerUnit(item);
+    const { empty, num } = parseDiscountInput(discountDrafts[item.id]);
+    if (empty) return item.itemDiscount || 0;
+    if (Number.isNaN(num) || num < 0 || num > maxPu + 1e-9) {
+      return item.itemDiscount || 0;
+    }
+    return num;
+  };
+
+  // حساب رقم الفاتورة التالي
+  const getNextInvoiceNumber = async () => {
+    if (!shop) return 1001;
+
+    try {
+      const q = query(collection(db, 'sales'), where('shop', '==', shop));
+      const snapshot = await getDocs(q);
+
+      if (snapshot.empty) {
+        return 1001;
+      }
+
+      const invoiceNumbers = snapshot.docs
+        .map(doc => doc.data().invoiceNumber)
+        .filter(num => num != null)
+        .map(num => typeof num === 'string' ? parseInt(num) : num);
+
+      if (invoiceNumbers.length === 0) {
+        return 1001;
+      }
+
+      const maxNumber = Math.max(...invoiceNumbers);
+      return maxNumber + 1;
+    } catch (error) {
+      console.error('Error calculating next invoice number:', error);
+      return 1001;
+    }
+  };
+
+  // حفظ الفاتورة
+  const handleSaveInvoice = async () => {
+    if (cartItems.length === 0) {
+      showNotification('❌ الفاتورة فارغة', 'error');
+      return;
+    }
+
+    if (paymentMethod === 'wallet' && !walletNumber.trim()) {
+      showNotification('❌ يرجى إدخال رقم المحفظة', 'error');
+      return;
+    }
+
+    for (const item of cartItems) {
+      const maxPu = getMaxDiscountPerUnit(item);
+      if ((item.itemDiscount || 0) > maxPu + 1e-9) {
+        showNotification(
+          '❌ خصم أحد الأصناف يتجاوز الحد المسموح (لا يمكن بيع الوحدة أقل من سعر الجملة)',
+          'error'
+        );
+        return;
+      }
+    }
+
+    const total = calculateTotal();
+    const parsedPaidAmount = parseFloat(paidAmount);
+    if (!Number.isFinite(parsedPaidAmount) || parsedPaidAmount < 0) {
+      showNotification('❌ يرجى إدخال مبلغ مدفوع صحيح', 'error');
+      return;
+    }
+    if (parsedPaidAmount > total) {
+      showNotification('❌ المبلغ المدفوع لا يمكن أن يكون أكبر من إجمالي الفاتورة', 'error');
+      return;
+    }
+
+    const remainingAmount = Math.max(0, total - parsedPaidAmount);
+    if (paymentMethod === 'ajal' && remainingAmount <= 0) {
+      showNotification('❌ لا يمكن اختيار آجل عندما يكون المتبقي = 0', 'error');
+      return;
+    }
+    // نقدي/محفظة معناهم سداد فوري بالكامل (لا نسمح بتسجيل متبقي بدون اختيار آجل)
+    if (paymentMethod !== 'ajal' && remainingAmount > 0) {
+      showNotification('❌ عند اختيار نقدي/محفظة لازم يكون المدفوع = إجمالي الفاتورة (المتبقي يجب أن يكون 0)', 'error');
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      let walletNumberDoc = null;
+      let walletCurrentAmount = 0;
+      const trimmedWalletNumber = walletNumber.trim();
+
+      // التحقق من وجود رقم المحفظة قبل استكمال حفظ الفاتورة
+      if (paymentMethod === 'wallet') {
+        const walletQuery = query(
+          collection(db, 'numbers'),
+          where('shop', '==', shop),
+          where('phone', '==', trimmedWalletNumber)
+        );
+        const walletSnapshot = await getDocs(walletQuery);
+
+        if (walletSnapshot.empty) {
+          showNotification('❌ رقم المحفظة غير موجود في الأرقام المسجلة لهذا الفرع', 'error');
+          setIsSaving(false);
+          return;
+        }
+
+        walletNumberDoc = walletSnapshot.docs[0];
+        walletCurrentAmount = Number(walletNumberDoc.data()?.amount) || 0;
+      }
+
+      // حساب رقم الفاتورة (لعادي/محفظة نسلسل من sales، أما آجل فنستخدم timestamp لتجنب التكرار لأن sales لن تُكتب)
+      const invoiceNumber =
+        paymentMethod === 'ajal' ? Date.now() : await getNextInvoiceNumber();
+
+      // إعداد بيانات الفاتورة
+      const invoiceItems = cartItems.map(item => {
+        const invoiceItem = {
+          productId: item.id,
+          productCode: item.code,
+          productName: item.name,
+          quantity: item.quantity,
+          unitPrice: item.sellPrice,
+          itemDiscount: item.itemDiscount || 0,
+          finalPrice: item.sellPrice - (item.itemDiscount || 0),
+          totalPrice: calculateItemTotal(item),
+          buyPrice: item.buyPrice || 0,
+          sellPrice: item.sellPrice,
+          profit: calculateProfit(item),
+          type: item.type || 'accessory'
+        };
+
+        // إضافة البيانات الإضافية للموبايل فقط إذا كانت موجودة (لتجنب undefined)
+        if (item.type === 'phone') {
+          if (item.battery !== undefined) invoiceItem.battery = item.battery;
+          if (item.storage !== undefined) invoiceItem.storage = item.storage;
+          if (item.serial !== undefined) invoiceItem.serial = item.serial;
+          if (item.box !== undefined) invoiceItem.box = item.box;
+          if (item.tax !== undefined) invoiceItem.tax = item.tax;
+        }
+
+        return invoiceItem;
+      });
+
+      const subtotal = calculateSubtotal();
+      const totalProfit = calculateTotalProfit();
+
+      const invoiceData = {
+        invoiceNumber,
+        shop,
+        customerName: customerName.trim() || '',
+        customerPhone: customerPhone.trim() || '',
+        paymentMethod,
+        walletNumber: paymentMethod === 'wallet' ? trimmedWalletNumber : '',
+        items: invoiceItems,
+        subtotal,
+        total,
+        paidAmount: parsedPaidAmount,
+        remainingAmount,
+        totalProfit,
+        date: new Date(),
+        createdAt: new Date()
+      };
+
+      // حفظ الفاتورة أو إنشاء دين (آجل لا يُسجل في sales)
+      if (paymentMethod === 'ajal') {
+        const debtPersonName = customerName.trim() || 'غير معروف';
+        const debtPhone = customerPhone.trim() || '';
+
+        const debtRef = await addDoc(collection(db, 'abodDebts'), {
+          shop,
+          type: 'creditor',
+          personName: debtPersonName,
+          phone: debtPhone,
+          amount: remainingAmount,
+          note: `آجل - فاتورة رقم ${invoiceNumber} (مدفوع: ${parsedPaidAmount.toFixed(2)})`,
+          createdAt: Timestamp.fromDate(new Date()),
+          updatedAt: Timestamp.fromDate(new Date())
+        });
+
+        // إنشاء أثر الخزينة مثل منطق صفحة الديون
+        const treasuryImpact = -remainingAmount; // creditor => سحب
+        const treasuryType = treasuryImpact > 0 ? 'deposit' : 'withdrawal';
+
+        await addDoc(collection(db, 'treasury'), {
+          shop,
+          type: treasuryType,
+          amount: Math.abs(treasuryImpact),
+          description: `Debt create creditor - ${debtPersonName}`,
+          debtId: debtRef.id,
+          personName: debtPersonName,
+          source: 'debt',
+          date: Timestamp.fromDate(new Date()),
+          createdAt: new Date()
+        });
+      } else {
+        await addDoc(collection(db, 'sales'), invoiceData);
+      }
+
+      // في حالة الدفع بالمحفظة: تحديث amount في numbers وإضافة عملية في operations
+      if (paymentMethod === 'wallet' && walletNumberDoc) {
+        await updateDoc(doc(db, 'numbers', walletNumberDoc.id), {
+          amount: walletCurrentAmount + parsedPaidAmount
+        });
+
+        await addDoc(collection(db, 'operations'), {
+          commation: '0',
+          operationVal: String(parsedPaidAmount),
+          phone: trimmedWalletNumber,
+          receiver: '',
+          notes: '',
+          shop,
+          type: 'استلام',
+          userName: 'سيستم المحل',
+          createdAt: new Date()
+        });
+      }
+
+      // تحديث كمية المنتجات في المخزن
+      for (const item of invoiceItems) {
+        const productRef = doc(db, 'products', item.productId);
+        const productDoc = await getDoc(productRef);
+        
+        if (productDoc.exists()) {
+          const currentQuantity = productDoc.data().quantity || 0;
+          const newQuantity = currentQuantity - item.quantity;
+          
+          // إذا كانت الكمية الجديدة = 0 أو أقل، حذف المنتج
+          if (newQuantity <= 0) {
+            await deleteDoc(productRef);
+          } else {
+            await updateDoc(productRef, {
+              quantity: newQuantity
+            });
+          }
+        }
+      }
+
+      // حفظ نسخة مبسطة من بيانات الفاتورة في localStorage لاستخدامها في صفحة الطباعة
+      if (typeof window !== 'undefined') {
+        const printableInvoice = {
+          invoiceNumber,
+          customerName: invoiceData.customerName,
+          customerPhone: invoiceData.customerPhone,
+          paymentMethod: invoiceData.paymentMethod,
+          walletNumber: invoiceData.walletNumber,
+          items: invoiceItems,
+          subtotal,
+          total,
+          paidAmount: parsedPaidAmount,
+          remainingAmount,
+          totalProfit
+        };
+
+        localStorage.setItem('lastInvoice', JSON.stringify(printableInvoice));
+      }
+
+      // الانتقال إلى صفحة طباعة الفاتورة
+      router.push('/resete');
+
+      // إفراغ الـ cart وإعادة تعيين الحقول
+      setCartItems([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      setWalletNumber('');
+      setPaymentMethod('cash');
+      setPaidAmount('');
+      setShowInvoiceModal(false);
+      
+      // تحديث قائمة المنتجات
+      await fetchProducts();
+
+      // تحديث الإحصائيات في Dashboard
+      if (onInvoiceSaved) {
+        onInvoiceSaved();
+      }
+
+      showNotification(
+        paymentMethod === 'ajal'
+          ? `✅ تم تسجيل دين آجل بقيمة ${remainingAmount.toFixed(2)} جنيه (فاتورة رقم ${invoiceNumber})`
+          : `✅ تم حفظ الفاتورة رقم ${invoiceNumber} بنجاح`,
+        'success'
+      );
+    } catch (error) {
+      console.error('Error saving invoice:', error);
+      showNotification('❌ حدث خطأ أثناء حفظ الفاتورة', 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // تنسيق الأرقام
+  const formatNumber = (num) => {
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(num);
+  };
+
+  const invoiceTotal = calculateTotal();
+  const paidAmountValue = Number.isFinite(parseFloat(paidAmount)) ? parseFloat(paidAmount) : 0;
+  const remainingAmountValue = Math.max(0, invoiceTotal - paidAmountValue);
+  const closeInvoiceModal = () => {
+    setShowInvoiceModal(false);
+    setPaidAmount('');
+  };
+
+  if (isLoading) {
+    return (
+      <div className={styles.loading}>
+        <p>جاري التحميل...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.container}>
+      {/* Header */}
+      <div className={styles.header}>
+        <h2 className={styles.headerTitle}>تفاصيل الطلب</h2>
+      </div>
+
+      {/* Customer Info */}
+      <div className={styles.customerInfo}>
+        <div className={styles.customerField}>
+          <label className={styles.customerLabel}>اسم العميل</label>
+          <input
+            type="text"
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            className={styles.customerInput}
+            placeholder="اكتب اسم العميل"
+          />
+        </div>
+        <div className={styles.customerField}>
+          <label className={styles.customerLabel}>رقم الهاتف</label>
+          <input
+            type="tel"
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+            className={styles.customerInput}
+            placeholder="أدخل رقم الهاتف"
+          />
+        </div>
+      </div>
+
+      {/* Search Section */}
+      <div className={styles.searchSection}>
+        <div className={styles.searchInputContainer}>
+          <HiOutlineSearch className={styles.searchIcon} />
+          <datalist id="productsList">
+            {productSearchOptions.map((productOption) => (
+              <option key={productOption.id} value={productOption.value} />
+            ))}
+          </datalist>
+          <input
+            type="text"
+            list="productsList"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className={styles.searchInput}
+            placeholder="ابحث بكود أو اسم المنتج..."
+          />
+        </div>
+      </div>
+
+
+      {/* Order Items Section */}
+      <div className={styles.orderItemsSection}>
+        <div className={styles.orderItemsHeader}>
+          <h3 className={styles.orderItemsTitle}>الطلبات</h3>
+          {cartItems.length > 0 && (
+            <button className={styles.resetOrderBtn} onClick={handleResetOrder}>
+              إعادة الطلب
+            </button>
+          )}
+        </div>
+        
+        {cartItems.length === 0 ? (
+          <div className={styles.emptyCart}>
+            <HiOutlineShoppingCart className={styles.emptyCartIcon} />
+            <p>الفاتورة فارغة</p>
+          </div>
+        ) : (
+          <div className={styles.orderItemsList}>
+            {cartItems.map((item) => (
+              <div key={item.id} className={styles.orderItem}>
+                <div className={styles.productThumbnail}>
+                  <HiOutlineCube />
+                </div>
+                
+                <div className={styles.orderItemContent}>
+                  <h4 className={styles.orderItemName}>{item.name}</h4>
+                  <p className={styles.orderItemPrice}>{formatNumber(item.sellPrice)} ج.م</p>
+                </div>
+                
+                <div className={styles.quantityControl}>
+                  <button
+                    className={styles.quantityBtn}
+                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                  >
+                    <HiOutlineMinus />
+                  </button>
+                  <span className={styles.quantityValue}>{item.quantity}</span>
+                  <button
+                    className={styles.quantityBtn}
+                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                    disabled={item.quantity >= (products.find(p => p.id === item.id)?.quantity || 0)}
+                  >
+                    <HiOutlinePlus />
+                  </button>
+                </div>
+                
+                <button
+                  className={styles.removeBtn}
+                  onClick={() => removeFromCart(item.id)}
+                >
+                  <HiOutlineTrash />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Payment Details Section */}
+      <div className={styles.paymentDetailsSection}>
+        <h3 className={styles.paymentDetailsTitle}>تفاصيل الدفع</h3>
+        
+        <div className={styles.paymentMethodField}>
+          <label className={styles.paymentMethodLabel}>طريقة الدفع</label>
+          <div className={styles.paymentMethodValue}>
+            {paymentMethod === 'cash' ? 'كاش' : 'محفظة'}
+          </div>
+          <div className={styles.paymentOptions}>
+            <label className={styles.radioLabel}>
+              <input
+                type="radio"
+                value="cash"
+                checked={paymentMethod === 'cash'}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className={styles.radioInput}
+              />
+              <span>كاش</span>
+            </label>
+            <label className={styles.radioLabel}>
+              <input
+                type="radio"
+                value="wallet"
+                checked={paymentMethod === 'wallet'}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className={styles.radioInput}
+              />
+              <span>محفظة</span>
+            </label>
+          </div>
+          {paymentMethod === 'wallet' && (
+            <>
+              <datalist id="walletNumbersList">
+                {walletNumbers.map((num) => (
+                  <option key={num} value={num} />
+                ))}
+              </datalist>
+              <input
+                type="text"
+                list="walletNumbersList"
+                value={walletNumber}
+                onChange={(e) => setWalletNumber(e.target.value)}
+                className={styles.walletInput}
+                placeholder="أدخل رقم المحفظة"
+              />
+            </>
+          )}
+        </div>
+        
+        <div className={styles.paymentSummary}>
+          <div className={styles.summaryRow}>
+            <span className={styles.summaryLabel}>الإجمالي الفرعي</span>
+            <span className={styles.summaryValue}>{formatNumber(calculateSubtotal())} ج.م</span>
+          </div>
+          
+          {calculateTotalDiscount() > 0 && (
+            <div className={styles.summaryRow}>
+              <span className={styles.summaryLabel}>الخصم ({Math.round((calculateTotalDiscount() / calculateSubtotal()) * 100)}%)</span>
+              <span className={styles.summaryValue}>-{formatNumber(calculateTotalDiscount())} ج.م</span>
+            </div>
+          )}
+          
+          {calculateTax() > 0 && (
+            <div className={styles.summaryRow}>
+              <span className={styles.summaryLabel}>الضريبة ({Math.round((calculateTax() / calculateSubtotal()) * 100)}%)</span>
+              <span className={styles.summaryValue}>{formatNumber(calculateTax())} ج.م</span>
+            </div>
+          )}
+          
+          <div className={styles.totalRow}>
+            <span className={styles.totalLabel}>الإجمالي</span>
+            <span className={styles.totalValue}>{formatNumber(calculateTotal())} ج.م</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer Button */}
+      <div className={styles.footer}>
+        <button
+          className={styles.confirmPaymentBtn}
+          onClick={() => {
+            setPaidAmount(String(calculateTotal()));
+            setShowInvoiceModal(true);
+          }}
+          disabled={cartItems.length === 0 || (paymentMethod === 'wallet' && !walletNumber.trim())}
+        >
+          تأكيد الدفع
+        </button>
+        {cartItems.length > 0 && (
+          <button
+            className={styles.discountBtn}
+            onClick={() => {
+              setCartItems((prev) =>
+                prev.map((item) => ({
+                  ...item,
+                  itemDiscount: Math.min(
+                    item.itemDiscount || 0,
+                    getMaxDiscountPerUnit(item)
+                  ),
+                }))
+              );
+              setShowDiscountModal(true);
+            }}
+          >
+            الخصم
+          </button>
+        )}
+      </div>
+
+      {/* Modal الفاتورة */}
+      {showInvoiceModal && (
+        <div className={styles.modalOverlay} onClick={closeInvoiceModal}>
+          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+            <h3 className={styles.modalTitle}>معلومات الفاتورة</h3>
+            
+            <div className={styles.modalForm}>
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>اسم العميل</label>
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className={styles.formInput}
+                  placeholder="أدخل اسم العميل (اختياري)"
+                />
+              </div>
+              
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>رقم الموبايل</label>
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  className={styles.formInput}
+                  placeholder="أدخل رقم الموبايل (اختياري)"
+                />
+              </div>
+              
+              {paymentMethod === 'wallet' && (
+                <div className={styles.formGroup}>
+                  <label className={styles.formLabel}>رقم المحفظة *</label>
+                  <input
+                    type="text"
+                    list="walletNumbersList"
+                    value={walletNumber}
+                    onChange={(e) => setWalletNumber(e.target.value)}
+                    className={styles.formInput}
+                    placeholder="أدخل رقم المحفظة"
+                    required
+                  />
+                </div>
+              )}
+              
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>طريقة الدفع</label>
+                <div className={styles.paymentOptions}>
+                  <label className={styles.radioLabel}>
+                    <input
+                      type="radio"
+                      value="cash"
+                      checked={paymentMethod === 'cash'}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className={styles.radioInput}
+                    />
+                    <span>نقدي</span>
+                  </label>
+                  <label className={styles.radioLabel}>
+                    <input
+                      type="radio"
+                      value="wallet"
+                      checked={paymentMethod === 'wallet'}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className={styles.radioInput}
+                    />
+                    <span>محفظة</span>
+                  </label>
+                  <label className={styles.radioLabel}>
+                    <input
+                      type="radio"
+                      value="ajal"
+                      checked={paymentMethod === 'ajal'}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className={styles.radioInput}
+                    />
+                    <span>آجل</span>
+                  </label>
+                </div>
+              </div>
+              
+              <div className={styles.modalSummary}>
+                <div className={styles.modalSummaryRow}>
+                  <span>الإجمالي:</span>
+                  <span>{formatNumber(calculateSubtotal())} ج.م</span>
+                </div>
+                <div className={styles.modalSummaryRow}>
+                  <span>الربح:</span>
+                  <span>{formatNumber(calculateTotalProfit())} ج.م</span>
+                </div>
+                <div className={styles.modalSummaryRow}>
+                  <span>الإجمالي النهائي:</span>
+                  <span className={styles.modalTotal}>{formatNumber(calculateTotal())} ج.م</span>
+                </div>
+              </div>
+
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>المدفوع</label>
+                <input
+                  type="number"
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(e.target.value)}
+                  className={styles.formInput}
+                  placeholder="0.00"
+                  step="0.01"
+                  min="0"
+                  max={invoiceTotal}
+                />
+              </div>
+
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>المتبقي</label>
+                <input
+                  type="text"
+                  value={`${formatNumber(remainingAmountValue)} ج.م`}
+                  className={styles.formInput}
+                  disabled
+                />
+              </div>
+              
+              <div className={styles.modalActions}>
+                <button
+                  className={styles.modalCancelBtn}
+                  onClick={closeInvoiceModal}
+                  disabled={isSaving}
+                >
+                  إلغاء
+                </button>
+                <button
+                  className={styles.modalSaveBtn}
+                  onClick={handleSaveInvoice}
+                  disabled={isSaving}
+                >
+                  {isSaving ? 'جاري الحفظ...' : 'إضافة الفاتورة'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notification */}
+      {notification.show && (
+        <div
+          className={`${styles.notification} ${styles[notification.type]}`}
+          onClick={() => setNotification({ show: false, message: '', type: 'success' })}
+        >
+          <span>{notification.message}</span>
+        </div>
+      )}
+
+      {/* Discount Modal */}
+      {showDiscountModal && (
+        <div className={styles.discountModalOverlay} onClick={tryCloseDiscountModal}>
+          <div className={styles.discountModalContent} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.discountModalHeader}>
+              <h3 className={styles.discountModalTitle}>الخصومات</h3>
+              <button type="button" className={styles.discountModalCloseBtn} onClick={tryCloseDiscountModal}>
+                ×
+              </button>
+            </div>
+
+            <div className={styles.discountModalBody}>
+              {cartItems.length === 0 ? (
+                <div className={styles.emptyDiscountState}>
+                  <p>لا توجد منتجات في الفاتورة</p>
+                </div>
+              ) : (
+                <>
+                  <div className={styles.discountInvoiceSummary}>
+                    <p className={styles.discountSummaryLine}>
+                      إجمالي البيع (قبل الخصم):{' '}
+                      <strong>{formatNumber(calculateGrossRetailSubtotal())} ج.م</strong>
+                    </p>
+                    <p className={styles.discountSummaryLine}>
+                      إجمالي سعر الجملة:{' '}
+                      <strong>{formatNumber(calculateWholesaleSubtotal())} ج.م</strong>
+                    </p>
+                    <p className={styles.discountSummaryLine}>
+                      أقصى خصم إجمالي مسموح:{' '}
+                      <strong>{formatNumber(calculateMaxAllowedTotalDiscount())} ج.م</strong>
+                    </p>
+                    <p className={styles.discountSummaryHint}>
+                      الخصم يُدخل للقطعة الواحدة؛ الحد الأقصى للقطعة = سعر البيع − سعر الجملة حتى يصبح الإجمالي بعد الخصم لا يقل عن إجمالي الجملة.
+                    </p>
+                  </div>
+                  {cartItems.map((item) => {
+                    const previewDiscount = getPreviewDiscountPerUnit(item);
+                    const finalPrice = item.sellPrice - previewDiscount;
+                    const buyPrice = item.buyPrice || 0;
+                    const maxPerUnit = getMaxDiscountPerUnit(item);
+                    const draftVal =
+                      Object.prototype.hasOwnProperty.call(discountDrafts, item.id) &&
+                      discountDrafts[item.id] !== undefined
+                        ? discountDrafts[item.id]
+                        : (item.itemDiscount || 0) > 0
+                          ? String(item.itemDiscount)
+                          : '';
+
+                    return (
+                      <div key={item.id} className={styles.discountItemRow}>
+                        <div className={styles.discountItemInfo}>
+                          <h4 className={styles.discountItemName}>{item.name}</h4>
+                          <div className={styles.discountItemPrices}>
+                            <span className={styles.discountPriceLabel}>سعر البيع: {formatNumber(item.sellPrice)} ج.م</span>
+                            <span className={styles.discountPriceLabel}>سعر الجملة: {formatNumber(buyPrice)} ج.م</span>
+                          </div>
+                        </div>
+
+                        <div className={styles.discountInputSection}>
+                          <label className={styles.discountInputLabel}>
+                            خصم القطعة (ج.م) — أقصى {formatNumber(maxPerUnit)}:
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            placeholder=""
+                            value={draftVal}
+                            onChange={(e) => handleDiscountDraftChange(item.id, e.target.value)}
+                            onBlur={() => handleDiscountBlur(item)}
+                            className={styles.discountInput}
+                          />
+                          <div className={styles.discountFinalPrice}>
+                            سعر القطعة بعد الخصم: {formatNumber(finalPrice)} ج.م
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            <div className={styles.discountModalActions}>
+              <button type="button" className={styles.discountCancelBtn} onClick={tryCloseDiscountModal}>
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

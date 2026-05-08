@@ -1,0 +1,451 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { collection, deleteDoc, doc, getDocs, query, updateDoc, where } from 'firebase/firestore';
+import { db } from '@/app/firebase';
+import Topbar from '@/components/Dashboard/Topbar';
+import Sidebar from '@/components/Dashboard/Sidebar';
+import styles from './styles.module.css';
+
+export default function SettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSavingName, setIsSavingName] = useState(false);
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [isSavingRole, setIsSavingRole] = useState(false);
+
+  const [currentUserDocId, setCurrentUserDocId] = useState('');
+  const [currentEmail, setCurrentEmail] = useState('');
+  const [currentShop, setCurrentShop] = useState('');
+  const [currentRole, setCurrentRole] = useState('');
+
+  const [nameInput, setNameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+
+  const [users, setUsers] = useState([]);
+  const [userToDelete, setUserToDelete] = useState(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
+  const notificationTimerRef = useRef(null);
+
+  const isManager = currentRole === 'manager';
+
+  const showNotification = (message, type = 'success') => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+      notificationTimerRef.current = null;
+    }
+    setNotification({ show: true, message, type });
+  };
+
+  const hideNotification = () => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+      notificationTimerRef.current = null;
+    }
+    setNotification({ show: false, message: '', type: 'success' });
+  };
+
+  useEffect(() => {
+    if (notification.show) {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+      }
+      notificationTimerRef.current = setTimeout(() => {
+        setNotification({ show: false, message: '', type: 'success' });
+        notificationTimerRef.current = null;
+      }, 2000);
+    }
+
+    return () => {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+        notificationTimerRef.current = null;
+      }
+    };
+  }, [notification.show]);
+
+  const loadCurrentUser = async () => {
+    const emailFromStorage = (typeof window !== 'undefined' ? localStorage.getItem('email') : '') || '';
+    const shopFromStorage = (typeof window !== 'undefined' ? localStorage.getItem('shop') : '') || '';
+    const roleFromStorage = (typeof window !== 'undefined' ? localStorage.getItem('role') : '') || '';
+    const userNameFromStorage = (typeof window !== 'undefined' ? localStorage.getItem('userName') : '') || '';
+
+    const normalizedEmail = emailFromStorage.trim().toLowerCase();
+    setCurrentEmail(normalizedEmail);
+    setCurrentShop(shopFromStorage);
+    setCurrentRole(roleFromStorage);
+    setNameInput(userNameFromStorage);
+
+    if (!normalizedEmail || !shopFromStorage) {
+      setIsLoading(false);
+      return;
+    }
+
+    const userQuery = query(collection(db, 'abodUsers'), where('email', '==', normalizedEmail));
+    const userSnapshot = await getDocs(userQuery);
+
+    if (!userSnapshot.empty) {
+      const userDoc = userSnapshot.docs[0];
+      const userData = userDoc.data();
+      setCurrentUserDocId(userDoc.id);
+      setNameInput(userData.name || userNameFromStorage || '');
+      setCurrentRole(userData.role || roleFromStorage || 'cashier');
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('role', userData.role || roleFromStorage || 'cashier');
+      }
+    }
+  };
+
+  const loadBranchUsers = async () => {
+    if (!currentShop || !isManager) {
+      setUsers([]);
+      return;
+    }
+
+    const usersQuery = query(collection(db, 'abodUsers'), where('shop', '==', currentShop));
+    const usersSnapshot = await getDocs(usersQuery);
+    const list = usersSnapshot.docs.map((item) => ({
+      id: item.id,
+      ...item.data()
+    }));
+    list.sort((a, b) => {
+      const first = a.name || '';
+      const second = b.name || '';
+      return first.localeCompare(second, 'ar');
+    });
+    setUsers(list);
+  };
+
+  useEffect(() => {
+    const init = async () => {
+      setIsLoading(true);
+      try {
+        await loadCurrentUser();
+      } catch (error) {
+        console.error('Error loading current user:', error);
+        showNotification('❌ حدث خطأ أثناء تحميل بيانات الحساب', 'error');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (isManager && currentShop) {
+      loadBranchUsers().catch((error) => {
+        console.error('Error loading branch users:', error);
+        showNotification('❌ حدث خطأ أثناء تحميل المستخدمين', 'error');
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isManager, currentShop]);
+
+  const managerStats = useMemo(() => {
+    if (!isManager) return { total: 0, managers: 0, cashiers: 0 };
+    return users.reduce(
+      (acc, user) => {
+        acc.total += 1;
+        if (user.role === 'manager') {
+          acc.managers += 1;
+        } else {
+          acc.cashiers += 1;
+        }
+        return acc;
+      },
+      { total: 0, managers: 0, cashiers: 0 }
+    );
+  }, [users, isManager]);
+
+  const handleUpdateName = async (event) => {
+    event.preventDefault();
+    const normalizedName = nameInput.trim();
+    if (!normalizedName) {
+      showNotification('❌ يرجى إدخال اسم صحيح', 'error');
+      return;
+    }
+    if (!currentUserDocId) {
+      showNotification('❌ تعذر تحديد الحساب الحالي', 'error');
+      return;
+    }
+
+    setIsSavingName(true);
+    try {
+      await updateDoc(doc(db, 'abodUsers', currentUserDocId), { name: normalizedName });
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('userName', normalizedName);
+      }
+      showNotification('✅ تم تحديث الاسم بنجاح');
+    } catch (error) {
+      console.error('Error updating name:', error);
+      showNotification('❌ حدث خطأ أثناء تحديث الاسم', 'error');
+    } finally {
+      setIsSavingName(false);
+    }
+  };
+
+  const handleUpdatePassword = async (event) => {
+    event.preventDefault();
+    if (!passwordInput) {
+      showNotification('❌ يرجى إدخال كلمة مرور جديدة', 'error');
+      return;
+    }
+    if (passwordInput.length < 4) {
+      showNotification('❌ كلمة المرور يجب أن تكون 4 أحرف على الأقل', 'error');
+      return;
+    }
+    if (!currentUserDocId) {
+      showNotification('❌ تعذر تحديد الحساب الحالي', 'error');
+      return;
+    }
+
+    setIsSavingPassword(true);
+    try {
+      await updateDoc(doc(db, 'abodUsers', currentUserDocId), { password: passwordInput });
+      setPasswordInput('');
+      showNotification('✅ تم تحديث كلمة المرور بنجاح');
+    } catch (error) {
+      console.error('Error updating password:', error);
+      showNotification('❌ حدث خطأ أثناء تحديث كلمة المرور', 'error');
+    } finally {
+      setIsSavingPassword(false);
+    }
+  };
+
+  const handleChangeUserRole = async (targetUser, nextRole) => {
+    if (!targetUser?.id) return;
+
+    const isSelf = targetUser.email?.toLowerCase?.() === currentEmail;
+    if (isSelf && nextRole !== 'manager') {
+      showNotification('❌ لا يمكن للمدير خفض دوره لحسابه الحالي', 'error');
+      return;
+    }
+
+    setIsSavingRole(true);
+    try {
+      await updateDoc(doc(db, 'abodUsers', targetUser.id), { role: nextRole });
+      await loadBranchUsers();
+      showNotification('✅ تم تحديث الدور بنجاح');
+    } catch (error) {
+      console.error('Error updating user role:', error);
+      showNotification('❌ حدث خطأ أثناء تحديث الدور', 'error');
+    } finally {
+      setIsSavingRole(false);
+    }
+  };
+
+  const askDeleteUser = (targetUser) => {
+    setUserToDelete(targetUser);
+    setShowDeleteModal(true);
+  };
+
+  const closeDeleteModal = () => {
+    setShowDeleteModal(false);
+    setUserToDelete(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!userToDelete?.id) return;
+
+    const isSelf = userToDelete.email?.toLowerCase?.() === currentEmail;
+    if (isSelf) {
+      showNotification('❌ لا يمكن للمدير حذف حسابه الحالي', 'error');
+      closeDeleteModal();
+      return;
+    }
+
+    try {
+      await deleteDoc(doc(db, 'abodUsers', userToDelete.id));
+      showNotification('✅ تم حذف المستخدم بنجاح');
+      closeDeleteModal();
+      await loadBranchUsers();
+    } catch (error) {
+      console.error('Error deleting user:', error);
+      showNotification('❌ حدث خطأ أثناء حذف المستخدم', 'error');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className={styles.container}>
+        <Topbar />
+        <div className={styles.content}>
+          <Sidebar />
+          <main className={styles.main}>
+            <div className={styles.loading}>جاري تحميل الإعدادات...</div>
+          </main>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.container}>
+      <Topbar />
+      <div className={styles.content}>
+        <Sidebar />
+        <main className={styles.main}>
+          <div className={styles.header}>
+            <h1 className={styles.pageTitle}>الإعدادات</h1>
+          </div>
+
+          <div className={styles.grid}>
+            <section className={styles.card}>
+              <h2 className={styles.cardTitle}>بيانات الحساب</h2>
+              <form className={styles.form} onSubmit={handleUpdateName}>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>الاسم</label>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder="اكتب اسم الحساب"
+                  />
+                </div>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>البريد الإلكتروني</label>
+                  <input type="email" className={styles.input} value={currentEmail} disabled />
+                </div>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>الفرع</label>
+                  <input type="text" className={styles.input} value={currentShop} disabled />
+                </div>
+                <button className={styles.submitBtn} type="submit" disabled={isSavingName}>
+                  {isSavingName ? 'جاري الحفظ...' : 'حفظ الاسم'}
+                </button>
+              </form>
+            </section>
+
+            <section className={styles.card}>
+              <h2 className={styles.cardTitle}>تغيير كلمة المرور</h2>
+              <form className={styles.form} onSubmit={handleUpdatePassword}>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>كلمة المرور الجديدة</label>
+                  <input
+                    type="password"
+                    className={styles.input}
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="أدخل كلمة المرور الجديدة"
+                  />
+                </div>
+                <button className={styles.submitBtn} type="submit" disabled={isSavingPassword}>
+                  {isSavingPassword ? 'جاري الحفظ...' : 'تحديث كلمة المرور'}
+                </button>
+              </form>
+            </section>
+          </div>
+
+          {isManager && (
+            <>
+              <div className={styles.statsGrid}>
+                <div className={styles.statCard}>
+                  <p className={styles.statLabel}>إجمالي المستخدمين</p>
+                  <p className={styles.statValue}>{managerStats.total}</p>
+                </div>
+                <div className={styles.statCard}>
+                  <p className={styles.statLabel}>عدد المديرين</p>
+                  <p className={styles.statValue}>{managerStats.managers}</p>
+                </div>
+                <div className={styles.statCard}>
+                  <p className={styles.statLabel}>عدد الكاشير</p>
+                  <p className={styles.statValue}>{managerStats.cashiers}</p>
+                </div>
+              </div>
+
+              <section className={styles.tableCard}>
+                <h2 className={styles.cardTitle}>إدارة مستخدمي الفرع</h2>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>الاسم</th>
+                        <th>الإيميل</th>
+                        <th>الدور</th>
+                        <th>الحالة</th>
+                        <th>الإجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.length === 0 ? (
+                        <tr>
+                          <td colSpan="5" className={styles.emptyRow}>
+                            لا يوجد مستخدمون في هذا الفرع
+                          </td>
+                        </tr>
+                      ) : (
+                        users.map((user) => {
+                          const isSelf = user.email?.toLowerCase?.() === currentEmail;
+                          return (
+                            <tr key={user.id}>
+                              <td>{user.name || 'غير محدد'}</td>
+                              <td>{user.email || '-'}</td>
+                              <td>
+                                <select
+                                  className={styles.roleSelect}
+                                  value={user.role || 'cashier'}
+                                  onChange={(e) => handleChangeUserRole(user, e.target.value)}
+                                  disabled={isSavingRole || isSelf}
+                                >
+                                  <option value="manager">manager</option>
+                                  <option value="cashier">cashier</option>
+                                </select>
+                              </td>
+                              <td>
+                                <span className={user.isSubscribed === false ? styles.badgeOff : styles.badgeOn}>
+                                  {user.isSubscribed === false ? 'غير مفعل' : 'مفعل'}
+                                </span>
+                              </td>
+                              <td>
+                                <button
+                                  className={styles.deleteBtn}
+                                  onClick={() => askDeleteUser(user)}
+                                  disabled={isSelf}
+                                  title={isSelf ? 'لا يمكن حذف الحساب الحالي' : 'حذف المستخدم'}
+                                >
+                                  حذف
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+      </div>
+
+      {showDeleteModal && userToDelete && (
+        <div className={styles.modalOverlay} onClick={closeDeleteModal}>
+          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+            <h3 className={styles.modalTitle}>تأكيد حذف المستخدم</h3>
+            <p className={styles.modalMessage}>
+              هل أنت متأكد من حذف المستخدم "{userToDelete.name || userToDelete.email}"؟
+            </p>
+            <div className={styles.modalActions}>
+              <button className={styles.cancelBtn} onClick={closeDeleteModal}>
+                إلغاء
+              </button>
+              <button className={styles.confirmBtn} onClick={handleConfirmDelete}>
+                حذف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {notification.show && notification.message && (
+        <div className={`${styles.notification} ${styles[notification.type]}`} onClick={hideNotification}>
+          {notification.message}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,638 @@
+.container {
+  min-height: 100vh;
+  background: var(--background);
+}
+
+.content {
+  display: flex;
+  min-height: calc(100vh - 64px);
+}
+
+.main {
+  flex: 1;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.pageTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.statCard {
+  background: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+}
+
+.addDebtBtn {
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: #fff;
+  padding: 10px 14px;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.statLabel {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.statValuePositive,
+.statValueNegative {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.statValuePositive {
+  color: #22c55e;
+}
+
+.statValueNegative {
+  color: #ef4444;
+}
+
+.tableCard {
+  background: var(--card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+  padding: 24px;
+}
+
+.sectionTitle {
+  margin: 0 0 14px;
+  font-size: 18px;
+  color: var(--text-primary);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.input,
+.textarea,
+.searchInput,
+.filterSelect {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--text-primary);
+  padding: 10px 12px;
+  font-size: 14px;
+  outline: none;
+}
+
+.textarea {
+  resize: vertical;
+}
+
+.submitSection {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.submitBtn,
+.cancelBtn,
+.confirmBtn,
+.iconBtn,
+.paymentBtn,
+.reportBtn,
+.deleteBtn,
+.closeModalBtn {
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.submitBtn,
+.cancelBtn,
+.confirmBtn {
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.submitBtn {
+  background: var(--primary);
+  color: #fff;
+}
+
+.cancelBtn {
+  background: #6b7280;
+  color: #fff;
+}
+
+.confirmBtn {
+  background: #dc2626;
+  color: #fff;
+}
+
+.toolsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.searchSection {
+  position: relative;
+  min-width: 280px;
+  flex: 1;
+}
+
+.searchIcon {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+}
+
+.searchInput {
+  padding-right: 34px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 860px;
+}
+
+.table thead {
+  background-color: var(--background);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.table th {
+  padding: 16px 20px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  border-bottom: 2px solid var(--border);
+  white-space: nowrap;
+  background-color: var(--background);
+}
+
+.table th:first-child {
+  border-top-right-radius: var(--radius-md);
+}
+
+.table th:last-child {
+  border-top-left-radius: var(--radius-md);
+}
+
+.table td {
+  padding: 16px 20px;
+  text-align: right;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table tbody tr {
+  transition: all 200ms ease-in-out;
+  background-color: var(--card);
+}
+
+.table tbody tr:hover {
+  background-color: var(--background);
+  transform: scale(1.01);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr:last-child td:first-child {
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.table tbody tr:last-child td:last-child {
+  border-bottom-left-radius: var(--radius-md);
+}
+
+.paidValue {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+.remainingActive {
+  color: #ef4444;
+  font-weight: 700;
+}
+
+.remainingZero {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.iconBtn,
+.paymentBtn,
+.reportBtn,
+.deleteBtn,
+.closeModalBtn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 16px;
+}
+
+.iconBtn {
+  background: #3b82f6;
+}
+
+.paymentBtn {
+  background: #16a34a;
+}
+
+.reportBtn {
+  background: #7c3aed;
+}
+
+.deleteBtn {
+  background: #ef4444;
+}
+
+.paymentBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.emptyState {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  padding: 26px 20px;
+  text-align: center;
+  color: var(--text-secondary);
+  background: var(--background);
+}
+
+.emptyRow {
+  text-align: center !important;
+  padding: 40px !important;
+  color: var(--text-secondary) !important;
+  font-size: var(--font-size-md) !important;
+}
+
+.imageLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563eb;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.imageLink:hover {
+  background: rgba(37, 99, 235, 0.18);
+}
+
+.debtImageBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.debtImageThumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.debtImageEmpty {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px dashed var(--border);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.imagePreview {
+  margin-top: 10px;
+  width: 100%;
+  max-width: 180px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.uploadCardsRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uploadCard {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--text-primary);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.uploadCard:hover {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.uploadCardIcon {
+  font-size: 22px;
+  color: #3b82f6;
+}
+
+.uploadCardTitle {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.uploadCardHint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hiddenFileInput {
+  display: none;
+}
+
+.imagePreviewBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.imagePreviewOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.8);
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.imagePreviewModalImage {
+  max-width: min(92vw, 900px);
+  max-height: 88vh;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.loading {
+  color: var(--text-secondary);
+  padding: 40px 0;
+  text-align: center;
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  z-index: 1000;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.modalContent,
+.confirmModalContent {
+  width: 100%;
+  max-width: 560px;
+  background: var(--card);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+  margin: 20px 0;
+}
+
+.reportsModal {
+  max-width: 900px;
+}
+
+.toggleGroup {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.toggleBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.toggleBtnActive {
+  background: var(--card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+}
+
+.paymentMethodGroup {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.paymentMethodOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.paymentMethodOption input {
+  accent-color: var(--primary);
+}
+
+.modalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.closeModalBtn {
+  background: #6b7280;
+}
+
+.confirmTitle {
+  margin: 0 0 10px;
+}
+
+.confirmMessage {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+}
+
+.confirmActions {
+  display: flex;
+  gap: 8px;
+}
+
+.notification {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  z-index: 1300;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+}
+
+.success {
+  background: #16a34a;
+}
+
+.error {
+  background: #dc2626;
+}
+
+@media (max-width: 1200px) {
+  .main {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 720px) {
+  .header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .addDebtBtn {
+    justify-content: center;
+  }
+
+  .toolsRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .searchSection {
+    min-width: 0;
+  }
+
+  .toggleGroup {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .tableCard {
+    padding: 16px;
+  }
+
+  .table th,
+  .table td {
+    padding: 12px 8px;
+    font-size: var(--font-size-sm);
+  }
+
+  .uploadCardsRow {
+    grid-template-columns: 1fr;
+  }
+}

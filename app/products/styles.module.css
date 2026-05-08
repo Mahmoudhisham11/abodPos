@@ -1,0 +1,773 @@
+.container {
+  min-height: 100vh;
+  background-color: var(--background);
+  transition: background-color 200ms ease-in-out;
+}
+
+.content {
+  display: flex;
+  min-height: calc(100vh - 64px);
+}
+
+.main {
+  flex: 1;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.headerTitleRow {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.btns {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.pageTitle {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+/* كروت الإحصائيات */
+.statsCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 20px;
+  margin-bottom: 24px;
+}
+
+.statCard {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  transition: all 200ms ease-in-out;
+}
+
+.statCard:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.1);
+}
+
+.statIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  flex-shrink: 0;
+}
+
+.statInfo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.statTitle {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+  margin: 0;
+}
+
+.statValue {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+  margin: 0;
+}
+
+/* قسم التصفية والبحث */
+.filtersSection {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.typeToggle {
+  display: flex;
+  gap: 12px;
+  padding: 4px;
+  background-color: var(--background);
+  border-radius: var(--radius-md);
+  width: fit-content;
+}
+
+.toggleBtn {
+  padding: 10px 20px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  font-family: 'Tajawal', sans-serif;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+}
+
+.toggleBtn:hover {
+  color: var(--text-primary);
+  background-color: var(--surface);
+}
+
+.toggleBtn.active {
+  background-color: var(--primary);
+  color: #FFFFFF;
+  font-weight: var(--font-weight-bold);
+}
+
+.searchSection {
+  width: 100%;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 12px 16px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  font-family: 'Tajawal', sans-serif;
+  outline: none;
+  transition: all 200ms ease-in-out;
+  direction: rtl;
+  text-align: right;
+}
+
+.searchInput:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.searchInput::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.6;
+}
+
+/* جدول المنتجات */
+.tableContainer {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.productsTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: 'Tajawal', sans-serif;
+  min-width: 800px;
+}
+
+.productsTable thead {
+  background-color: var(--background);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.productsTable th {
+  padding: 16px 20px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  border-bottom: 2px solid var(--border);
+  white-space: nowrap;
+  background-color: var(--background);
+}
+
+.productsTable th:first-child {
+  border-top-right-radius: var(--radius-md);
+}
+
+.productsTable th:last-child {
+  border-top-left-radius: var(--radius-md);
+}
+
+.productsTable td {
+  padding: 16px 20px;
+  text-align: right;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.productsTable tbody tr {
+  transition: all 200ms ease-in-out;
+  background-color: var(--card);
+}
+
+.productsTable tbody tr:hover {
+  background-color: var(--background);
+  transform: scale(1.01);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.productsTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.productsTable tbody tr:last-child td:first-child {
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.productsTable tbody tr:last-child td:last-child {
+  border-bottom-left-radius: var(--radius-md);
+}
+
+.productNameCell {
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.serialCell {
+  font-family: 'Courier New', monospace;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.numberCell {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  direction: ltr;
+  text-align: left;
+  font-family: 'Courier New', monospace;
+}
+
+.priceCell {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  direction: ltr;
+  text-align: left;
+  font-weight: var(--font-weight-medium);
+}
+
+.emptyRow {
+  text-align: center;
+  padding: 40px !important;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+}
+
+/* Type Badge */
+.typeBadge {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.typeBadge.phone {
+  background-color: rgba(59, 130, 246, 0.1);
+  color: var(--primary);
+}
+
+.typeBadge.accessory {
+  background-color: rgba(34, 197, 94, 0.1);
+  color: var(--success);
+}
+
+/* Status Badge */
+.statusBadge {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.statusBadge.yes {
+  background-color: rgba(34, 197, 94, 0.1);
+  color: var(--success);
+}
+
+.statusBadge.no {
+  background-color: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+}
+
+.statusBadge.tax {
+  background-color: rgba(250, 204, 21, 0.1);
+  color: var(--warning);
+}
+
+.statusBadge.paid {
+  background-color: rgba(34, 197, 94, 0.1);
+  color: var(--success);
+}
+
+/* Loading State */
+.loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  background-color: var(--background);
+  font-size: var(--font-size-lg);
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+  .statsCards {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .main {
+    padding: 16px;
+  }
+
+  .statsCards {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .statCard {
+    padding: 20px;
+  }
+
+  .filtersSection {
+    padding: 20px;
+  }
+
+  .typeToggle {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .toggleBtn {
+    flex: 1;
+    min-width: 100px;
+  }
+
+  .searchSection {
+    max-width: 100%;
+  }
+
+  .tableContainer {
+    padding: 16px;
+    overflow-x: auto;
+  }
+
+  .productsTable {
+    font-size: var(--font-size-sm);
+  }
+
+  .productsTable th,
+  .productsTable td {
+    padding: 12px 8px;
+    font-size: var(--font-size-sm);
+  }
+}
+
+@media (max-width: 480px) {
+  .pageTitle {
+    font-size: var(--font-size-lg);
+  }
+
+  .statCard {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .statIcon {
+    width: 48px;
+    height: 48px;
+    font-size: 20px;
+  }
+
+  .productsTable {
+    font-size: var(--font-size-xs);
+  }
+
+  .productsTable th,
+  .productsTable td {
+    padding: 8px 4px;
+    font-size: var(--font-size-xs);
+  }
+}
+
+/* زر الطباعة */
+.printBtn {
+  padding: 8px 12px;
+  background-color: var(--primary);
+  color: #FFFFFF;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 40px;
+}
+
+.printBtn:hover {
+  background-color: var(--primary-hover);
+  transform: translateY(-1px);
+}
+
+.printIcon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+}
+
+/* نافذة طباعة الباركود */
+.printModal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 2000;
+  padding: 20px;
+}
+
+.printContent {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 32px;
+  max-width: 500px;
+  width: 100%;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+}
+
+.printHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.printHeader h2 {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+  margin: 0;
+}
+
+.printActions {
+  display: flex;
+  gap: 12px;
+}
+
+.printButton,
+.closeButton {
+  padding: 10px 20px;
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  font-family: 'Tajawal', sans-serif;
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+}
+
+.printButton {
+  background-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.printButton:hover {
+  background-color: var(--primary-hover);
+}
+
+.closeButton {
+  background-color: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.closeButton:hover {
+  background-color: var(--background);
+}
+
+/* حاوية الباركود */
+.barcodeContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  background-color: #FFFFFF;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-md);
+  min-width: 250px;
+}
+
+.barcodeLabel {
+  font-size: 14px;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+  text-align: center;
+  margin-bottom: 2px;
+  line-height: 1.3;
+  width: 100%;
+}
+
+.barcodeCode {
+  font-size: 16px;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  text-align: center;
+  margin-bottom: 2px;
+  font-family: 'Courier New', monospace;
+  letter-spacing: 1px;
+}
+
+.barcode {
+  width: 100%;
+  max-width: 250px;
+  height: auto;
+  margin: 2px auto;
+}
+
+.barcodePrice {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text-primary);
+  text-align: center;
+  margin-top: 4px;
+  font-family: 'Arial', sans-serif;
+  direction: ltr;
+  letter-spacing: 0.5px;
+  direction: ltr;
+  text-align: left;
+}
+
+/* أنماط الطباعة تم نقلها إلى globals.css */
+
+/* تنبيهات المخزون */
+.headerTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lowStockBellBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+  flex-shrink: 0;
+}
+
+.lowStockBellBtn:hover {
+  background: rgba(239, 68, 68, 0.18);
+  transform: translateY(-1px);
+}
+
+.lowStockBellIcon {
+  width: 22px;
+  height: 22px;
+}
+
+.lowStockBellBadge {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-family: 'Tajawal', sans-serif;
+}
+
+.productsPrintBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  border-radius: var(--radius-md);
+  background: rgba(59, 130, 246, 0.1);
+  color: var(--primary);
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+  flex-shrink: 0;
+}
+
+.productsPrintBtn:hover {
+  background: rgba(59, 130, 246, 0.18);
+  transform: translateY(-1px);
+}
+
+.productsPrintIcon {
+  width: 22px;
+  height: 22px;
+}
+
+.lowStockModal {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  z-index: 2100;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.lowStockModalContent {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  width: 100%;
+  max-width: min(95vw, 1100px);
+  margin: 24px auto;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+}
+
+.lowStockModalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lowStockModalTitle {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+  margin: 0;
+}
+
+.lowStockModalClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 22px;
+  transition: background 200ms ease-in-out;
+}
+
+.lowStockModalClose:hover {
+  background: var(--background);
+}
+
+.lowStockEmpty {
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.lowStockTablesWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.lowStockTableBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lowStockSubheading {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.lowStockTableScroll {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.lowStockTableScroll .tableContainer {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
