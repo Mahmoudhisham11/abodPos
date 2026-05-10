@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { db } from '@/app/firebase';
-import { collection, getDocs, query, where, updateDoc, doc, getDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, query, where, updateDoc, doc, getDoc, deleteDoc, setDoc } from 'firebase/firestore';
 import { HiOutlineSearch, HiOutlineEye } from 'react-icons/hi';
 import { HiOutlineReceiptPercent, HiOutlineArrowUturnLeft, HiOutlinePrinter } from 'react-icons/hi2';
 import styles from './Invoices.module.css';
@@ -322,19 +322,30 @@ export default function Invoices() {
           });
         }
       } else {
-        // المنتج غير موجود (تم حذفه): إضافة المنتج بكل بياناته
+        // المنتج غير موجود (تم حذفه): إعادة إنشائه بنفس معرف المستند الموجود في الفاتورة
+        const qty = parseInt(String(returnQuantity), 10) || 0;
+        const buyPrice = parseFloat(returnItem.buyPrice) || 0;
+        const sellPrice = parseFloat(returnItem.sellPrice ?? returnItem.unitPrice) || 0;
+        const codeRaw = returnItem.productCode;
+        let code = codeRaw;
+        if (codeRaw != null && codeRaw !== '') {
+          code = typeof codeRaw === 'number' ? codeRaw : parseInt(String(codeRaw), 10);
+          if (Number.isNaN(code)) code = codeRaw;
+        }
+
         const productData = {
           name: returnItem.productName,
-          code: returnItem.productCode,
-          quantity: returnQuantity,
-          buyPrice: returnItem.buyPrice || 0,
-          sellPrice: returnItem.sellPrice || returnItem.unitPrice || 0,
+          quantity: qty,
+          buyPrice,
+          sellPrice,
           type: returnItem.type || 'accessory',
-          shop: shop,
-          date: new Date()
+          shop,
+          date: new Date(),
         };
+        if (code != null && code !== '') {
+          productData.code = code;
+        }
 
-        // إضافة البيانات الإضافية للموبايل إن وجدت
         if (returnItem.type === 'phone' || returnItem.battery !== undefined) {
           productData.battery = returnItem.battery || '0';
           productData.storage = returnItem.storage || '0';
@@ -344,7 +355,7 @@ export default function Invoices() {
           productData.type = 'phone';
         }
 
-        await addDoc(collection(db, 'products'), productData);
+        await setDoc(doc(db, 'products', returnItem.productId), productData);
       }
 
       // 2. تحديث الفاتورة

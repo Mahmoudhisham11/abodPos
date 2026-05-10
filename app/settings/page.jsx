@@ -12,6 +12,7 @@ export default function SettingsPage() {
   const [isSavingName, setIsSavingName] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
   const [isSavingRole, setIsSavingRole] = useState(false);
+  const [isSavingShop, setIsSavingShop] = useState(false);
 
   const [currentUserDocId, setCurrentUserDocId] = useState('');
   const [currentEmail, setCurrentEmail] = useState('');
@@ -22,6 +23,7 @@ export default function SettingsPage() {
   const [passwordInput, setPasswordInput] = useState('');
 
   const [users, setUsers] = useState([]);
+  const [availableShops, setAvailableShops] = useState([]);
   const [userToDelete, setUserToDelete] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
@@ -97,14 +99,14 @@ export default function SettingsPage() {
     }
   };
 
-  const loadBranchUsers = async () => {
-    if (!currentShop || !isManager) {
+  const loadAllUsersForManager = async (mergeSessionShop) => {
+    if (!isManager) {
       setUsers([]);
+      setAvailableShops([]);
       return;
     }
 
-    const usersQuery = query(collection(db, 'abodUsers'), where('shop', '==', currentShop));
-    const usersSnapshot = await getDocs(usersQuery);
+    const usersSnapshot = await getDocs(collection(db, 'abodUsers'));
     const list = usersSnapshot.docs.map((item) => ({
       id: item.id,
       ...item.data()
@@ -115,6 +117,17 @@ export default function SettingsPage() {
       return first.localeCompare(second, 'ar');
     });
     setUsers(list);
+
+    const shopSet = new Set();
+    list.forEach((u) => {
+      const s = u.shop;
+      if (s != null && String(s).trim()) shopSet.add(String(s).trim());
+    });
+    const sessionShop = mergeSessionShop ?? currentShop;
+    if (sessionShop != null && String(sessionShop).trim()) {
+      shopSet.add(String(sessionShop).trim());
+    }
+    setAvailableShops(Array.from(shopSet).sort((a, b) => a.localeCompare(b, 'ar')));
   };
 
   useEffect(() => {
@@ -134,18 +147,21 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    if (isManager && currentShop) {
-      loadBranchUsers().catch((error) => {
-        console.error('Error loading branch users:', error);
+    if (isManager) {
+      loadAllUsersForManager().catch((error) => {
+        console.error('Error loading users:', error);
         showNotification('❌ حدث خطأ أثناء تحميل المستخدمين', 'error');
       });
+    } else {
+      setUsers([]);
+      setAvailableShops([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isManager, currentShop]);
 
   const managerStats = useMemo(() => {
-    if (!isManager) return { total: 0, managers: 0, cashiers: 0 };
-    return users.reduce(
+    if (!isManager) return { total: 0, managers: 0, cashiers: 0, branches: 0 };
+    const base = users.reduce(
       (acc, user) => {
         acc.total += 1;
         if (user.role === 'manager') {
@@ -155,9 +171,11 @@ export default function SettingsPage() {
         }
         return acc;
       },
-      { total: 0, managers: 0, cashiers: 0 }
+      { total: 0, managers: 0, cashiers: 0, branches: 0 }
     );
-  }, [users, isManager]);
+    base.branches = availableShops.length;
+    return base;
+  }, [users, isManager, availableShops.length]);
 
   const handleUpdateName = async (event) => {
     event.preventDefault();
@@ -226,13 +244,42 @@ export default function SettingsPage() {
     setIsSavingRole(true);
     try {
       await updateDoc(doc(db, 'abodUsers', targetUser.id), { role: nextRole });
-      await loadBranchUsers();
+      await loadAllUsersForManager();
       showNotification('✅ تم تحديث الدور بنجاح');
     } catch (error) {
       console.error('Error updating user role:', error);
       showNotification('❌ حدث خطأ أثناء تحديث الدور', 'error');
     } finally {
       setIsSavingRole(false);
+    }
+  };
+
+  const handleChangeUserShop = async (targetUser, nextShop) => {
+    if (!targetUser?.id || nextShop == null) return;
+    const trimmed = String(nextShop).trim();
+    if (!trimmed) {
+      showNotification('❌ يرجى اختيار فرع صالح', 'error');
+      return;
+    }
+    const current = String(targetUser.shop || '').trim();
+    if (current === trimmed) return;
+
+    const isSelf = targetUser.email?.toLowerCase?.() === currentEmail;
+
+    setIsSavingShop(true);
+    try {
+      await updateDoc(doc(db, 'abodUsers', targetUser.id), { shop: trimmed });
+      if (isSelf && typeof window !== 'undefined') {
+        localStorage.setItem('shop', trimmed);
+        setCurrentShop(trimmed);
+      }
+      await loadAllUsersForManager(isSelf ? trimmed : undefined);
+      showNotification('✅ تم تحديث الفرع بنجاح');
+    } catch (error) {
+      console.error('Error updating user shop:', error);
+      showNotification('❌ حدث خطأ أثناء تحديث الفرع', 'error');
+    } finally {
+      setIsSavingShop(false);
     }
   };
 
@@ -260,7 +307,7 @@ export default function SettingsPage() {
       await deleteDoc(doc(db, 'abodUsers', userToDelete.id));
       showNotification('✅ تم حذف المستخدم بنجاح');
       closeDeleteModal();
-      await loadBranchUsers();
+      await loadAllUsersForManager();
     } catch (error) {
       console.error('Error deleting user:', error);
       showNotification('❌ حدث خطأ أثناء حذف المستخدم', 'error');
@@ -354,16 +401,21 @@ export default function SettingsPage() {
                   <p className={styles.statLabel}>عدد الكاشير</p>
                   <p className={styles.statValue}>{managerStats.cashiers}</p>
                 </div>
+                <div className={styles.statCard}>
+                  <p className={styles.statLabel}>عدد الفروع</p>
+                  <p className={styles.statValue}>{managerStats.branches}</p>
+                </div>
               </div>
 
               <section className={styles.tableCard}>
-                <h2 className={styles.cardTitle}>إدارة مستخدمي الفرع</h2>
+                <h2 className={styles.cardTitle}>إدارة جميع المستخدمين</h2>
                 <div className={styles.tableWrap}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
                         <th>الاسم</th>
                         <th>الإيميل</th>
+                        <th>الفرع</th>
                         <th>الدور</th>
                         <th>الحالة</th>
                         <th>الإجراء</th>
@@ -372,17 +424,37 @@ export default function SettingsPage() {
                     <tbody>
                       {users.length === 0 ? (
                         <tr>
-                          <td colSpan="5" className={styles.emptyRow}>
-                            لا يوجد مستخدمون في هذا الفرع
+                          <td colSpan="6" className={styles.emptyRow}>
+                            لا يوجد مستخدمون
                           </td>
                         </tr>
                       ) : (
                         users.map((user) => {
                           const isSelf = user.email?.toLowerCase?.() === currentEmail;
+                          const userShop = String(user.shop || '').trim();
+                          const shopOrphan = userShop && !availableShops.includes(userShop);
                           return (
                             <tr key={user.id}>
                               <td>{user.name || 'غير محدد'}</td>
                               <td>{user.email || '-'}</td>
+                              <td>
+                                <select
+                                  className={styles.shopSelect}
+                                  value={user.shop || ''}
+                                  onChange={(e) => handleChangeUserShop(user, e.target.value)}
+                                  disabled={isSavingShop || !availableShops.length}
+                                >
+                                  {!userShop && <option value="">— اختر الفرع —</option>}
+                                  {shopOrphan && (
+                                    <option value={userShop}>{userShop}</option>
+                                  )}
+                                  {availableShops.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
                               <td>
                                 <select
                                   className={styles.roleSelect}
@@ -427,7 +499,7 @@ export default function SettingsPage() {
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <h3 className={styles.modalTitle}>تأكيد حذف المستخدم</h3>
             <p className={styles.modalMessage}>
-              هل أنت متأكد من حذف المستخدم "{userToDelete.name || userToDelete.email}"؟
+              {`هل أنت متأكد من حذف المستخدم «${userToDelete.name || userToDelete.email}»؟`}
             </p>
             <div className={styles.modalActions}>
               <button className={styles.cancelBtn} onClick={closeDeleteModal}>

@@ -6,7 +6,6 @@ import { HiOutlineViewGrid } from 'react-icons/hi';
 import { HiOutlineCube } from 'react-icons/hi';
 import { HiOutlineChevronDown, HiOutlineChevronUp } from 'react-icons/hi';
 import { HiOutlineMinusCircle } from 'react-icons/hi';
-import { HiOutlineCalendar } from 'react-icons/hi';
 import { HiOutlinePlus } from 'react-icons/hi2';
 import { HiOutlineListBullet } from 'react-icons/hi2';
 import { HiOutlineArrowUturnLeft } from 'react-icons/hi2';
@@ -64,11 +63,6 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
 
   const handleExpensesClick = () => {
     router.push('/expenses');
-    closeSidebar();
-  };
-
-  const handleShiftsClick = () => {
-    router.push('/shifts');
     closeSidebar();
   };
 
@@ -162,15 +156,6 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
       >
         <HiOutlineMinusCircle className={styles.navIcon} />
         <span>المصاريف</span>
-      </button>
-
-      {/* الورديات */}
-      <button
-        className={`${styles.navItem} ${pathname === '/shifts' ? styles.active : ''}`}
-        onClick={handleShiftsClick}
-      >
-        <HiOutlineCalendar className={styles.navIcon} />
-        <span>الورديات</span>
       </button>
 
       {/* المرتجعات */}
