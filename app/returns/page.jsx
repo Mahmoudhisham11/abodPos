@@ -9,6 +9,7 @@ import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
+import useRoutePermission from '@/hooks/useRoutePermission';
 
 export default function Returns() {
   const [invoices, setInvoices] = useState([]);
@@ -28,7 +29,8 @@ export default function Returns() {
   const [confirmCallback, setConfirmCallback] = useState(null);
 
   const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
-  const { role, isRoleReady } = useClientRole();
+  const { isRoleReady } = useClientRole();
+  const allowed = useRoutePermission('/returns');
 
   // جلب الفواتير من abodReports collection
   const fetchInvoices = async () => {
@@ -445,7 +447,7 @@ export default function Returns() {
     return null;
   }
 
-  if (role === 'cashier') {
+  if (!allowed) {
     return <ForbiddenAccess />;
   }
 

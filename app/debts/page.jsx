@@ -28,6 +28,7 @@ import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
+import useRoutePermission from '@/hooks/useRoutePermission';
 import styles from './styles.module.css';
 
 const DEBT_TYPES = {
@@ -102,7 +103,8 @@ export default function DebtsPage() {
   const cameraInputRef = useRef(null);
 
   const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
-  const { role, isRoleReady } = useClientRole();
+  const { isRoleReady } = useClientRole();
+  const allowed = useRoutePermission('/debts');
 
   const logTreasuryTransaction = async ({
     treasuryType,
@@ -715,7 +717,7 @@ export default function DebtsPage() {
     return null;
   }
 
-  if (role === 'cashier') {
+  if (!allowed) {
     return <ForbiddenAccess />;
   }
 

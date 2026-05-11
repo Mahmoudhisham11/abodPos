@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import styles from './Sidebar.module.css';
+import { canAccessRoute, readRouteOverridesClient } from '@/lib/routeAccess';
 import { HiOutlineViewGrid } from 'react-icons/hi';
 import { HiOutlineCube } from 'react-icons/hi';
 import { HiOutlineChevronDown, HiOutlineChevronUp } from 'react-icons/hi';
@@ -19,6 +20,28 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
   const pathname = usePathname();
   const [isProductsOpen, setIsProductsOpen] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [accessTick, setAccessTick] = useState(0);
+  /** منع اختلاف hydration: لا نقرأ localStorage إلا بعد mount على العميل */
+  const [hasMounted, setHasMounted] = useState(false);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const bump = () => setAccessTick((t) => t + 1);
+    if (typeof window === 'undefined') return undefined;
+    window.addEventListener('routeOverridesUpdated', bump);
+    return () => window.removeEventListener('routeOverridesUpdated', bump);
+  }, []);
+
+  const role =
+    hasMounted && typeof window !== 'undefined' ? localStorage.getItem('role') || '' : '';
+  const overrides = hasMounted ? readRouteOverridesClient() : {};
+  void accessTick;
+  const can = (path) => canAccessRoute(role, path, overrides);
+
+  const showProductsNav = can('/add-product') || can('/products');
 
   // الاستماع لحدث فتح/إغلاق Sidebar
   useEffect(() => {
@@ -105,7 +128,11 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         }}
       />
       <aside className={`${styles.sidebar} ${isOpen ? styles.open : ''}`}>
-      {/* لوحة التحكم */}
+      {!hasMounted ? (
+        <div className={styles.navPending} aria-hidden />
+      ) : (
+        <>
+      {can('/') && (
       <button
         className={`${styles.navItem} ${pathname === '/' ? styles.active : ''}`}
         onClick={handleDashboardClick}
@@ -113,8 +140,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineViewGrid className={styles.navIcon} />
         <span>لوحة التحكم</span>
       </button>
+      )}
 
       {/* المنتجات مع قائمة منسدلة */}
+      {showProductsNav && (
       <div className={styles.dropdownContainer}>
         <button
           className={`${styles.navItem} ${styles.dropdownToggle} ${isProductsPage ? styles.active : ''}`}
@@ -131,6 +160,7 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
 
         {isProductsOpen && (
           <div className={styles.dropdownMenu}>
+            {can('/add-product') && (
             <button
               className={`${styles.dropdownItem} ${pathname === '/add-product' ? styles.active : ''}`}
               onClick={handleAddProductClick}
@@ -138,6 +168,8 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
               <HiOutlinePlus className={styles.dropdownItemIcon} />
               <span>إضافة منتج</span>
             </button>
+            )}
+            {can('/products') && (
             <button
               className={`${styles.dropdownItem} ${pathname === '/products' ? styles.active : ''}`}
               onClick={handleViewProductsClick}
@@ -145,11 +177,14 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
               <HiOutlineListBullet className={styles.dropdownItemIcon} />
               <span>عرض المنتجات</span>
             </button>
+            )}
           </div>
         )}
       </div>
+      )}
 
       {/* المصاريف */}
+      {can('/expenses') && (
       <button
         className={`${styles.navItem} ${pathname === '/expenses' ? styles.active : ''}`}
         onClick={handleExpensesClick}
@@ -157,8 +192,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineMinusCircle className={styles.navIcon} />
         <span>المصاريف</span>
       </button>
+      )}
 
       {/* المرتجعات */}
+      {can('/returns') && (
       <button
         className={`${styles.navItem} ${pathname === '/returns' ? styles.active : ''}`}
         onClick={handleReturnsClick}
@@ -166,8 +203,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineArrowUturnLeft className={styles.navIcon} />
         <span>المرتجعات</span>
       </button>
+      )}
 
       {/* الفواتير */}
+      {can('/invoices') && (
       <button
         className={`${styles.navItem} ${pathname === '/invoices' ? styles.active : ''}`}
         onClick={handleInvoicesClick}
@@ -175,8 +214,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineDocumentText className={styles.navIcon} />
         <span>الفواتير</span>
       </button>
+      )}
 
       {/* الديون */}
+      {can('/debts') && (
       <button
         className={`${styles.navItem} ${pathname === '/debts' ? styles.active : ''}`}
         onClick={handleDebtsClick}
@@ -184,8 +225,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineBanknotes className={styles.navIcon} />
         <span>الديون</span>
       </button>
+      )}
 
       {/* التقارير */}
+      {can('/reports') && (
       <button
         className={`${styles.navItem} ${pathname === '/reports' ? styles.active : ''}`}
         onClick={handleReportsClick}
@@ -193,8 +236,10 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineChartBar className={styles.navIcon} />
         <span>التقارير</span>
       </button>
+      )}
 
       {/* الإعدادات */}
+      {can('/settings') && (
       <button
         className={`${styles.navItem} ${pathname === '/settings' ? styles.active : ''}`}
         onClick={handleSettingsClick}
@@ -202,6 +247,9 @@ export default function Sidebar({ activeNav = 'لوحة التحكم' }) {
         <HiOutlineCog6Tooth className={styles.navIcon} />
         <span>الإعدادات</span>
       </button>
+      )}
+    </>
+      )}
     </aside>
     </>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { db } from '@/app/firebase';
 import { collection, getDocs, query, where, Timestamp, addDoc, deleteDoc, doc } from 'firebase/firestore';
 import {
@@ -10,6 +10,8 @@ import {
   HiOutlineArrowPath,
   HiOutlineCalendarDays,
   HiEllipsisVertical,
+  HiOutlineArrowTrendingUp,
+  HiOutlineBanknotes,
 } from 'react-icons/hi2';
 import {
   HiCurrencyDollar,
@@ -24,6 +26,7 @@ import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
+import useRoutePermission from '@/hooks/useRoutePermission';
 import {
   loadShopMetrics,
   metricsToDailyTrend,
@@ -31,6 +34,12 @@ import {
   shouldIncludeDocByDate,
   parseDateRange,
 } from './reportMetrics';
+import {
+  getCategoryTotalsFromInvoice,
+  invoiceMatchesSalesCategoryFilter,
+  aggregateSalesByCategory,
+  aggregateTopSellingProducts,
+} from './salesCategoryHelpers';
 
 const PIE_COLORS = ['#22c55e', '#3b82f6', '#f59e0b'];
 
@@ -60,6 +69,8 @@ export default function Reports() {
   const [treasuryExpenses, setTreasuryExpenses] = useState(0);
   const [expenseReportRows, setExpenseReportRows] = useState([]);
   const [salesReportRows, setSalesReportRows] = useState([]);
+  /** فلتر أقسام المنتجات لمبيعات التقارير والكارت */
+  const [salesProductFilter, setSalesProductFilter] = useState('all');
   const [showTreasuryModal, setShowTreasuryModal] = useState(false);
   const [treasuryModalType, setTreasuryModalType] = useState('deposit');
   const [treasuryAmount, setTreasuryAmount] = useState('');
@@ -73,7 +84,8 @@ export default function Reports() {
   const [confirmMessage, setConfirmMessage] = useState('');
   const [confirmCallback, setConfirmCallback] = useState(null);
 
-  const { role, isRoleReady } = useClientRole();
+  const { isRoleReady } = useClientRole();
+  const allowed = useRoutePermission('/reports');
 
   const formatNumber = (num) =>
     new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num);
@@ -177,6 +189,34 @@ export default function Reports() {
     }
   }, [homeShop, fromDate, toDate]);
 
+  const categorySalesSummary = useMemo(
+    () => aggregateSalesByCategory(salesReportRows, salesProductFilter),
+    [salesReportRows, salesProductFilter]
+  );
+
+  const displayedSalesRows = useMemo(
+    () =>
+      salesReportRows.filter((row) =>
+        invoiceMatchesSalesCategoryFilter(row, salesProductFilter)
+      ),
+    [salesReportRows, salesProductFilter]
+  );
+
+  const displayTotalSales =
+    salesProductFilter === 'all'
+      ? rollupMetrics?.totalSales ?? 0
+      : categorySalesSummary.totalSales;
+
+  const displaySalesInvoiceCount =
+    salesProductFilter === 'all'
+      ? rollupMetrics?.invoiceCount ?? 0
+      : categorySalesSummary.invoiceCount;
+
+  const topSellingProducts = useMemo(
+    () => aggregateTopSellingProducts(salesReportRows, salesProductFilter, 4),
+    [salesReportRows, salesProductFilter]
+  );
+
   useEffect(() => {
     loadDashboardMetrics();
   }, [loadDashboardMetrics]);
@@ -187,9 +227,13 @@ export default function Reports() {
 
   useEffect(() => {
     if (!homeShop) return;
+    fetchSalesReports();
+  }, [homeShop, fromDate, toDate, fetchSalesReports]);
+
+  useEffect(() => {
+    if (!homeShop) return;
     if (ledgerView === 'expensesReports') fetchExpenseReports();
-    else if (ledgerView === 'abodReports') fetchSalesReports();
-  }, [ledgerView, homeShop, fromDate, toDate, fetchExpenseReports, fetchSalesReports]);
+  }, [ledgerView, homeShop, fromDate, toDate, fetchExpenseReports]);
 
   useEffect(() => {
     function handleDocMouseDown(e) {
@@ -467,7 +511,7 @@ export default function Reports() {
         : `مبيعات التقارير — ${homeShop}`;
 
   if (!isRoleReady) return null;
-  if (role === 'cashier') return <ForbiddenAccess />;
+  if (!allowed) return <ForbiddenAccess />;
 
   return (
     <div className={styles.container}>
@@ -486,6 +530,7 @@ export default function Reports() {
               onClick={() => {
                 loadDashboardMetrics();
                 fetchTreasuryTransactions();
+                fetchSalesReports();
                 refreshLedgerRowsForView();
               }}
               disabled={isLoading}
@@ -529,7 +574,7 @@ export default function Reports() {
 
           {isLoading ? (
             <div className={styles.skeletonGrid}>
-              {[1, 2, 3, 4, 5, 6].map((k) => (
+              {[1, 2, 3, 4, 5, 6, 7].map((k) => (
                 <div key={k} className={styles.skeletonCard} />
               ))}
             </div>
@@ -543,9 +588,14 @@ export default function Reports() {
                 </div>
                 <div className={styles.cardContent}>
                   <h3 className={styles.cardTitle}>إجمالي المبيعات</h3>
-                  <p className={styles.cardValue}>{formatNumber(rollupMetrics?.totalSales ?? 0)} ج.م</p>
+                  {salesProductFilter !== 'all' && (
+                    <p className={styles.cardFilterHint}>
+                      {salesProductFilter === 'phone' ? 'حسب أصناف الموبايل فقط' : 'حسب الأكسسوارات فقط'}
+                    </p>
+                  )}
+                  <p className={styles.cardValue}>{formatNumber(displayTotalSales)} ج.م</p>
                   <div className={styles.cardTrend}>
-                    <span className={styles.trendLabel}>فواتير: {rollupMetrics?.invoiceCount ?? 0}</span>
+                    <span className={styles.trendLabel}>فواتير: {displaySalesInvoiceCount}</span>
                   </div>
                 </div>
               </div>
@@ -561,6 +611,21 @@ export default function Reports() {
                   <p className={styles.cardValue}>{formatNumber(rollupMetrics?.displayTreasury ?? 0)} ج.م</p>
                   <div className={styles.cardTrend}>
                     <span className={styles.trendLabel}>صافي المبيع + إيداعات − سحوبات</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.statCard}>
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardIconContainer}>
+                    <HiOutlineBanknotes className={styles.cardIcon} />
+                  </div>
+                </div>
+                <div className={styles.cardContent}>
+                  <h3 className={styles.cardTitle}>أرباح الكاش</h3>
+                  <p className={styles.cardValue}>{formatNumber(rollupMetrics?.reportsCommationTotal ?? 0)} ج.م</p>
+                  <div className={styles.cardTrend}>
+                    <span className={styles.trendLabel}>مجموع العمولة من كل سجلات الكاش لهذا الفرع</span>
                   </div>
                 </div>
               </div>
@@ -661,24 +726,91 @@ export default function Reports() {
                 </div>
               </div>
 
-              <div className={styles.chartCard}>
-                <h3 className={styles.chartTitle}>توزيع طرق الدفع (حسب إجمالي الفاتورة)</h3>
-                <div className={styles.chartInner} dir="ltr">
-                  {paymentPieData.length === 0 ? (
-                    <p className={styles.chartEmpty}>لا توجد بيانات للعرض</p>
-                  ) : (
-                    <ResponsiveContainer width="100%" height={280}>
-                      <PieChart>
-                        <Pie data={paymentPieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label>
-                          {paymentPieData.map((entry, i) => (
-                            <Cell key={entry.name} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip formatter={chartTooltipFormatter} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  )}
+              <div className={styles.chartsRowTwo}>
+                <div className={styles.chartCard}>
+                  <h3 className={styles.chartTitle}>توزيع طرق الدفع (حسب إجمالي الفاتورة)</h3>
+                  <div className={styles.chartInner} dir="ltr">
+                    {paymentPieData.length === 0 ? (
+                      <p className={styles.chartEmpty}>لا توجد بيانات للعرض</p>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={280}>
+                        <PieChart>
+                          <Pie data={paymentPieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label>
+                            {paymentPieData.map((entry, i) => (
+                              <Cell key={entry.name} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={chartTooltipFormatter} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
                 </div>
+
+                {homeShop && (
+                  <section className={styles.topProductsSection}>
+                    <div className={styles.topProductsHeader}>
+                      <div className={styles.topProductsTitleRow}>
+                        <span className={styles.topProductsIconWrap}>
+                          <HiOutlineArrowTrendingUp className={styles.topProductsIcon} aria-hidden />
+                        </span>
+                        <div>
+                          <h3 className={styles.topProductsTitle}>أكثر المنتجات مبيعًا</h3>
+                          <p className={styles.topProductsHint}>
+                            حسب فواتير التقارير (بعد تقفيل الوردية) والفترة الزمنية أعلاه.
+                            {salesProductFilter === 'phone' ? ' — أصناف الموبايل فقط.' : ''}
+                            {salesProductFilter === 'accessory' ? ' — الأكسسوارات فقط.' : ''}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className={styles.topProductsTableWrap}>
+                      {topSellingProducts.length === 0 ? (
+                        <p className={styles.chartEmpty}>لا توجد بيانات أصناف في هذه الفترة</p>
+                      ) : (
+                        <table className={styles.topProductsTable}>
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>الكود</th>
+                              <th>اسم المنتج</th>
+                              <th>النوع</th>
+                              <th>القطع المباعة</th>
+                              <th>إجمالي المبيعات</th>
+                              <th>ربح الأصناف</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {topSellingProducts.map((p, index) => (
+                              <tr key={`${p.productCode ?? ''}-${p.productName}-${index}`}>
+                                <td className={styles.topProductsRank}>{index + 1}</td>
+                                <td>{p.productCode != null ? p.productCode : '—'}</td>
+                                <td className={styles.topProductsNameCell}>{p.productName}</td>
+                                <td>
+                                  <span
+                                    className={`${styles.topProductsTypeBadge} ${p.type === 'phone' ? styles.topProductsTypePhone : styles.topProductsTypeAccessory}`}
+                                  >
+                                    {p.type === 'phone' ? 'موبايل' : 'أكسسوار'}
+                                  </span>
+                                </td>
+                                <td className={styles.topProductsNumberCell}>
+                                  {(() => {
+                                    const q = Number(p.quantitySold) || 0;
+                                    return Number.isInteger(q)
+                                      ? q.toLocaleString('en-US')
+                                      : formatNumber(q);
+                                  })()}
+                                </td>
+                                <td className={styles.priceCell}>{formatNumber(p.revenue)} ج.م</td>
+                                <td className={styles.priceCell}>{formatNumber(p.profit)} ج.م</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </section>
+                )}
               </div>
             </section>
           )}
@@ -856,47 +988,87 @@ export default function Reports() {
                 )}
 
                 {ledgerView === 'abodReports' && (
-                  <table className={styles.dataTable}>
-                    <thead>
-                      <tr>
-                        <th>رقم الفاتورة</th>
-                        <th>الإجمالي</th>
-                        <th>صافي الربح</th>
-                        <th>طريقة الدفع</th>
-                        <th>التاريخ</th>
-                        <th>الإجراءات</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {salesReportRows.length === 0 ? (
+                  <>
+                    <div className={styles.salesCategoryFilterRow}>
+                      <span className={styles.salesCategoryLabel}>قسم المنتج:</span>
+                      <div className={styles.salesCategoryToggle} role="group" aria-label="تصفية مبيعات التقارير حسب قسم المنتج">
+                        <button
+                          type="button"
+                          className={`${styles.salesCategoryToggleBtn} ${salesProductFilter === 'all' ? styles.salesCategoryToggleBtnActive : ''}`}
+                          onClick={() => setSalesProductFilter('all')}
+                        >
+                          الكل
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.salesCategoryToggleBtn} ${salesProductFilter === 'phone' ? styles.salesCategoryToggleBtnActive : ''}`}
+                          onClick={() => setSalesProductFilter('phone')}
+                        >
+                          موبايلات
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.salesCategoryToggleBtn} ${salesProductFilter === 'accessory' ? styles.salesCategoryToggleBtnActive : ''}`}
+                          onClick={() => setSalesProductFilter('accessory')}
+                        >
+                          أكسسوارات
+                        </button>
+                      </div>
+                    </div>
+                    <table className={styles.dataTable}>
+                      <thead>
                         <tr>
-                          <td colSpan={6} className={styles.emptyRow}>
-                            لا توجد فواتير في هذه الفترة
-                          </td>
+                          <th>رقم الفاتورة</th>
+                          <th>الإجمالي</th>
+                          <th>صافي الربح</th>
+                          <th>طريقة الدفع</th>
+                          <th>التاريخ</th>
+                          <th>الإجراءات</th>
                         </tr>
-                      ) : (
-                        salesReportRows.map((row) => (
-                          <tr key={row.id}>
-                            <td>{row.invoiceNumber != null ? row.invoiceNumber : '-'}</td>
-                            <td className={styles.priceCell}>{formatNumber(row.total || 0)} ج.م</td>
-                            <td className={styles.priceCell}>{formatNumber(row.totalProfit || 0)} ج.م</td>
-                            <td>{paymentMethodLabel(row.paymentMethod)}</td>
-                            <td>{formatDate(row.date || row.createdAt)}</td>
-                            <td>
-                              <button
-                                type="button"
-                                className={styles.deleteBtn}
-                                onClick={() => handleDeleteSalesInvoice(row)}
-                                title="حذف الفاتورة"
-                              >
-                                <HiOutlineTrash className={styles.deleteIcon} />
-                              </button>
+                      </thead>
+                      <tbody>
+                        {salesReportRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className={styles.emptyRow}>
+                              لا توجد فواتير في هذه الفترة
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : displayedSalesRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className={styles.emptyRow}>
+                              لا توجد مبيعات لهذا القسم في هذه الفترة
+                            </td>
+                          </tr>
+                        ) : (
+                          displayedSalesRows.map((row) => {
+                            const { total: rowTotal, profit: rowProfit } = getCategoryTotalsFromInvoice(
+                              row,
+                              salesProductFilter
+                            );
+                            return (
+                              <tr key={row.id}>
+                                <td>{row.invoiceNumber != null ? row.invoiceNumber : '-'}</td>
+                                <td className={styles.priceCell}>{formatNumber(rowTotal)} ج.م</td>
+                                <td className={styles.priceCell}>{formatNumber(rowProfit)} ج.م</td>
+                                <td>{paymentMethodLabel(row.paymentMethod)}</td>
+                                <td>{formatDate(row.date || row.createdAt)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={styles.deleteBtn}
+                                    onClick={() => handleDeleteSalesInvoice(row)}
+                                    title="حذف الفاتورة"
+                                  >
+                                    <HiOutlineTrash className={styles.deleteIcon} />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </>
                 )}
               </div>
             </div>

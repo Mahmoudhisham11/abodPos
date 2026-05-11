@@ -6,8 +6,12 @@ import { db } from '@/app/firebase';
 import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
 import styles from './styles.module.css';
+import { ROUTE_OVERRIDES_STORAGE_KEY, MANAGEABLE_ROUTES } from '@/lib/routeAccess';
+import ForbiddenAccess from '@/components/ForbiddenAccess';
+import useRoutePermission from '@/hooks/useRoutePermission';
 
 export default function SettingsPage() {
+  const allowedSettings = useRoutePermission('/settings');
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingName, setIsSavingName] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
@@ -26,6 +30,10 @@ export default function SettingsPage() {
   const [availableShops, setAvailableShops] = useState([]);
   const [userToDelete, setUserToDelete] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  const [permissionsUser, setPermissionsUser] = useState(null);
+  const [permissionsDraft, setPermissionsDraft] = useState({});
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
   const notificationTimerRef = useRef(null);
@@ -95,6 +103,13 @@ export default function SettingsPage() {
       setCurrentRole(userData.role || roleFromStorage || 'cashier');
       if (typeof window !== 'undefined') {
         localStorage.setItem('role', userData.role || roleFromStorage || 'cashier');
+        const ro = userData.routeOverrides;
+        if (ro && typeof ro === 'object' && !Array.isArray(ro) && Object.keys(ro).length > 0) {
+          localStorage.setItem(ROUTE_OVERRIDES_STORAGE_KEY, JSON.stringify(ro));
+        } else {
+          localStorage.removeItem(ROUTE_OVERRIDES_STORAGE_KEY);
+        }
+        window.dispatchEvent(new CustomEvent('routeOverridesUpdated'));
       }
     }
   };
@@ -293,6 +308,55 @@ export default function SettingsPage() {
     setUserToDelete(null);
   };
 
+  const openPermissionsModal = (user) => {
+    if (!user || user.role !== 'cashier') return;
+    const ro = user.routeOverrides || {};
+    const draft = {};
+    MANAGEABLE_ROUTES.forEach(({ path }) => {
+      if (!Object.prototype.hasOwnProperty.call(ro, path)) draft[path] = 'inherit';
+      else draft[path] = ro[path] === true ? 'allow' : 'deny';
+    });
+    setPermissionsDraft(draft);
+    setPermissionsUser(user);
+  };
+
+  const closePermissionsModal = () => {
+    setPermissionsUser(null);
+    setPermissionsDraft({});
+  };
+
+  const handleSavePermissions = async () => {
+    if (!permissionsUser?.id) return;
+    const next = {};
+    MANAGEABLE_ROUTES.forEach(({ path }) => {
+      const v = permissionsDraft[path];
+      if (v === 'allow') next[path] = true;
+      else if (v === 'deny') next[path] = false;
+    });
+
+    setIsSavingPermissions(true);
+    try {
+      await updateDoc(doc(db, 'abodUsers', permissionsUser.id), { routeOverrides: next });
+      const isSelf = permissionsUser.email?.toLowerCase?.() === currentEmail?.toLowerCase?.();
+      if (isSelf && typeof window !== 'undefined') {
+        if (Object.keys(next).length > 0) {
+          localStorage.setItem(ROUTE_OVERRIDES_STORAGE_KEY, JSON.stringify(next));
+        } else {
+          localStorage.removeItem(ROUTE_OVERRIDES_STORAGE_KEY);
+        }
+        window.dispatchEvent(new CustomEvent('routeOverridesUpdated'));
+      }
+      showNotification('✅ تم حفظ الصلاحيات');
+      closePermissionsModal();
+      await loadAllUsersForManager();
+    } catch (error) {
+      console.error('Error saving route permissions:', error);
+      showNotification('❌ حدث خطأ أثناء حفظ الصلاحيات', 'error');
+    } finally {
+      setIsSavingPermissions(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!userToDelete?.id) return;
 
@@ -326,6 +390,10 @@ export default function SettingsPage() {
         </div>
       </div>
     );
+  }
+
+  if (!allowedSettings) {
+    return <ForbiddenAccess />;
   }
 
   return (
@@ -418,13 +486,14 @@ export default function SettingsPage() {
                         <th>الفرع</th>
                         <th>الدور</th>
                         <th>الحالة</th>
+                        <th>صلاحيات الصفحات</th>
                         <th>الإجراء</th>
                       </tr>
                     </thead>
                     <tbody>
                       {users.length === 0 ? (
                         <tr>
-                          <td colSpan="6" className={styles.emptyRow}>
+                          <td colSpan="7" className={styles.emptyRow}>
                             لا يوجد مستخدمون
                           </td>
                         </tr>
@@ -472,6 +541,19 @@ export default function SettingsPage() {
                                 </span>
                               </td>
                               <td>
+                                {user.role === 'cashier' ? (
+                                  <button
+                                    type="button"
+                                    className={styles.permBtn}
+                                    onClick={() => openPermissionsModal(user)}
+                                  >
+                                    تعديل الصلاحيات
+                                  </button>
+                                ) : (
+                                  <span className={styles.permDash}>—</span>
+                                )}
+                              </td>
+                              <td>
                                 <button
                                   className={styles.deleteBtn}
                                   onClick={() => askDeleteUser(user)}
@@ -493,6 +575,60 @@ export default function SettingsPage() {
           )}
         </main>
       </div>
+
+      {permissionsUser && (
+        <div className={styles.modalOverlay} onClick={closePermissionsModal} role="presentation">
+          <div
+            className={`${styles.modalContent} ${styles.permissionsModal}`}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-labelledby="permissions-modal-title"
+          >
+            <h3 id="permissions-modal-title" className={styles.modalTitle}>
+              صلاحيات الصفحات — {permissionsUser.name || permissionsUser.email}
+            </h3>
+            <p className={styles.permissionsHint}>
+              «افتراضي الدور» يطبّق سلوك الكاشير العادي. «مسموح» أو «ممنوع» يتجاوز ذلك لهذا المستخدم.
+            </p>
+            <div className={styles.permissionsList}>
+              {MANAGEABLE_ROUTES.map(({ path, label }) => (
+                <div key={path} className={styles.permissionRow}>
+                  <span className={styles.permissionLabel}>{label}</span>
+                  <select
+                    className={styles.permissionSelect}
+                    value={permissionsDraft[path] ?? 'inherit'}
+                    onChange={(e) =>
+                      setPermissionsDraft((d) => ({ ...d, [path]: e.target.value }))
+                    }
+                  >
+                    <option value="inherit">افتراضي الدور</option>
+                    <option value="allow">مسموح</option>
+                    <option value="deny">ممنوع</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+            <div className={styles.modalActions}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={closePermissionsModal}
+                disabled={isSavingPermissions}
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                className={styles.confirmBtn}
+                onClick={handleSavePermissions}
+                disabled={isSavingPermissions}
+              >
+                {isSavingPermissions ? 'جاري الحفظ...' : 'حفظ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showDeleteModal && userToDelete && (
         <div className={styles.modalOverlay} onClick={closeDeleteModal}>

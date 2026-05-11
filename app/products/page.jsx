@@ -12,10 +12,12 @@ import BarcodePrintContent from '@/components/BarcodePrintContent';
 import ProductsListPrintContent from '@/components/ProductsListPrintContent';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
+import useRoutePermission from '@/hooks/useRoutePermission';
 
 const LOW_STOCK_ALERT_QTY = 3;
 
 export default function Products() {
+  const allowed = useRoutePermission('/products');
   const [products, setProducts] = useState([]);
   const [filteredProducts, setFilteredProducts] = useState([]);
   const [filterType, setFilterType] = useState('all'); // 'all' | 'phone' | 'accessory'
@@ -26,7 +28,7 @@ export default function Products() {
   const barcodeRef = useRef(null);
 
   const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
-  const { role, isRoleReady } = useClientRole();
+  const { isRoleReady } = useClientRole();
 
   // جلب المنتجات من Firebase
   const fetchProducts = async () => {
@@ -316,7 +318,7 @@ export default function Products() {
     return null;
   }
 
-  if (role === 'cashier') {
+  if (!allowed) {
     return <ForbiddenAccess />;
   }
 

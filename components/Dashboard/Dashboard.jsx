@@ -8,8 +8,11 @@ import Sidebar from './Sidebar';
 import StatCard from './StatCard';
 import Cart from './Cart';
 import Invoices from './Invoices';
+import useRoutePermission from '@/hooks/useRoutePermission';
+import ForbiddenAccess from '@/components/ForbiddenAccess';
 
 export default function Dashboard() {
+  const allowed = useRoutePermission('/');
   const [showStatistics, setShowStatistics] = useState(true);
   const [dailySales, setDailySales] = useState(0);
   const [dailyProfit, setDailyProfit] = useState(0);
@@ -174,6 +177,8 @@ export default function Dashboard() {
       change: null,
     },
   ].filter((card) => !(isCashier && card.title === 'صافي الربح'));
+
+  if (!allowed) return <ForbiddenAccess />;
 
   return (
     <div className={styles.dashboard}>

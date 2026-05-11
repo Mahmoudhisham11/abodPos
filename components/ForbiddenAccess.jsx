@@ -51,7 +51,7 @@ export default function ForbiddenAccess() {
         <main style={pageStyles.main}>
           <section style={pageStyles.card}>
             <h1 style={pageStyles.title}>غير مصرح</h1>
-            <p style={pageStyles.description}>ليس لديك صلاحية الوصول لهذه الصفحة</p>
+            <p style={pageStyles.description}>ليس لديك صلاحية للوصول لهذه الصفحة</p>
           </section>
         </main>
       </div>

@@ -264,6 +264,19 @@
   gap: 20px;
 }
 
+.chartsRowTwo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+@media (max-width: 1100px) {
+  .chartsRowTwo {
+    grid-template-columns: 1fr;
+  }
+}
+
 .chartCard {
   background: var(--card);
   border: 1px solid var(--border);
@@ -290,6 +303,137 @@
   color: var(--text-secondary);
   padding: 48px 16px;
   font-family: 'Tajawal', sans-serif;
+}
+
+.topProductsSection {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.topProductsSection .topProductsTableWrap {
+  flex: 1;
+}
+
+.topProductsHeader {
+  margin-bottom: 16px;
+}
+
+.topProductsTitleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.topProductsIconWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.topProductsIcon {
+  font-size: 24px;
+}
+
+.topProductsTitle {
+  margin: 0 0 6px;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.topProductsHint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+  line-height: 1.45;
+}
+
+.topProductsTableWrap {
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.topProductsTable {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: var(--card);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.topProductsTable thead {
+  background-color: var(--background);
+}
+
+.topProductsTable th {
+  padding: 12px 14px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  border-bottom: 2px solid var(--border);
+  white-space: nowrap;
+}
+
+.topProductsTable td {
+  padding: 12px 14px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.topProductsTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.topProductsRank {
+  font-weight: var(--font-weight-bold);
+  color: var(--primary);
+  width: 40px;
+}
+
+.topProductsNameCell {
+  max-width: 220px;
+  word-break: break-word;
+}
+
+.topProductsNumberCell {
+  font-variant-numeric: tabular-nums;
+}
+
+.topProductsTypeBadge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.topProductsTypePhone {
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--primary);
+}
+
+.topProductsTypeAccessory {
+  background: rgba(34, 197, 94, 0.12);
+  color: var(--success);
 }
 
 /* Date Filter Section */
@@ -647,6 +791,63 @@
   gap: 12px;
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.cardFilterHint {
+  margin: 0 0 6px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+  line-height: 1.35;
+}
+
+.salesCategoryFilterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--background);
+}
+
+.salesCategoryLabel {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.salesCategoryToggle {
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  background-color: var(--surface);
+  border-radius: var(--radius-md);
+  width: fit-content;
+}
+
+.salesCategoryToggleBtn {
+  padding: 8px 16px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  font-family: 'Tajawal', sans-serif;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 200ms ease-in-out;
+}
+
+.salesCategoryToggleBtn:hover {
+  color: var(--text-primary);
+  background-color: var(--card);
+}
+
+.salesCategoryToggleBtnActive {
+  background-color: var(--primary);
+  color: #ffffff;
+  font-weight: var(--font-weight-bold);
 }
 
 .kebabWrap {

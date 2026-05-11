@@ -5,6 +5,7 @@ import logo from "../../public/images/logo.png"
 import { useState } from "react";
 import { db } from "@/app/firebase";
 import { addDoc, collection, getDocs, query, where } from "firebase/firestore";
+import { ROUTE_OVERRIDES_STORAGE_KEY } from "@/lib/routeAccess";
 import { HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeSlash } from "react-icons/hi2";
 import { HiOutlineEnvelope } from "react-icons/hi2";
 import { IoStorefrontOutline } from "react-icons/io5";
@@ -100,6 +101,12 @@ function Login() {
                         localStorage.setItem('shop', normalizedUserShop)
                         localStorage.setItem('role', userData.role || 'cashier')
                         localStorage.setItem('email', userData.email || normalizedEmail)
+                        const ro = userData.routeOverrides
+                        if (ro && typeof ro === 'object' && !Array.isArray(ro) && Object.keys(ro).length > 0) {
+                            localStorage.setItem(ROUTE_OVERRIDES_STORAGE_KEY, JSON.stringify(ro))
+                        } else {
+                            localStorage.removeItem(ROUTE_OVERRIDES_STORAGE_KEY)
+                        }
                         window.location.href = '/'
                     }
                 }

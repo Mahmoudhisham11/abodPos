@@ -38,6 +38,13 @@ export function dayKey(d) {
   return `${y}-${m}-${day}`;
 }
 
+/** مجموعة `reports`: حقل commation غالبًا كنص */
+function parseCommation(raw) {
+  if (raw == null || raw === '') return 0;
+  const n = typeof raw === 'number' ? raw : parseFloat(String(raw).trim().replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+}
+
 export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
   const { fromDateObj, toDateObj } = parseDateRange(fromDateStr, toDateStr);
   const dailySalesMap = new Map();
@@ -116,6 +123,18 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     console.error('treasury', e);
   }
 
+  let reportsCommationTotal = 0;
+  try {
+    const cashReportsQuery = query(collection(db, 'reports'), where('shop', '==', shop));
+    const cashReportsSnapshot = await getDocs(cashReportsQuery);
+    cashReportsSnapshot.forEach((docSnap) => {
+      const data = docSnap.data();
+      reportsCommationTotal += parseCommation(data.commation);
+    });
+  } catch (e) {
+    console.error('reports', e);
+  }
+
   const netSales = totalSales - totalExpenses;
   const displayTreasury = netSales + treasuryDeposits - treasuryWithdrawals;
   const netProfit = totalProfit - totalExpenses;
@@ -138,6 +157,7 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     paymentOther,
     invoiceCount,
     expenseCount,
+    reportsCommationTotal,
   };
 }
 

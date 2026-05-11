@@ -317,6 +317,79 @@
   color: #fff;
 }
 
+.permBtn {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--primary);
+  background: rgba(59, 130, 246, 0.08);
+  color: var(--primary);
+  font-family: 'Tajawal', sans-serif;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.permBtn:hover {
+  background: rgba(59, 130, 246, 0.15);
+}
+
+.permDash {
+  color: var(--text-secondary);
+}
+
+.permissionsModal {
+  max-width: 520px;
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.permissionsHint {
+  margin: 0 0 16px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.permissionsList {
+  overflow-y: auto;
+  max-height: min(60vh, 420px);
+  padding-inline-end: 4px;
+  margin-bottom: 16px;
+}
+
+.permissionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.permissionRow:last-child {
+  border-bottom: none;
+}
+
+.permissionLabel {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  flex: 1;
+  text-align: right;
+}
+
+.permissionSelect {
+  min-width: 140px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+  font-size: var(--font-size-sm);
+}
+
 @media (max-width: 900px) {
   .main {
     padding: 16px;

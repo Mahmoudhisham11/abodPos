@@ -1,3 +1,9 @@
+/* Placeholder أثناء انتظار mount لتطابق SSR مع العميل (صلاحيات من localStorage) */
+.navPending {
+  flex: 1;
+  min-height: 240px;
+}
+
 .sidebar {
   width: 230px;
   min-height: calc(100vh - 64px);

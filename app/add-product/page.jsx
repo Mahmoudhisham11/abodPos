@@ -9,6 +9,7 @@ import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
+import useRoutePermission from '@/hooks/useRoutePermission';
 
 // Force dynamic rendering - this page uses useSearchParams, localStorage, and Firebase
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,8 @@ function AddProductContent() {
   const [accessorySellPrice, setAccessorySellPrice] = useState('');
 
   const [shop, setShop] = useState('');
-  const { role, isRoleReady } = useClientRole();
+  const { isRoleReady } = useClientRole();
+  const allowed = useRoutePermission('/add-product');
 
   // Initialize shop from localStorage on client side only
   useEffect(() => {
@@ -639,7 +641,7 @@ function AddProductContent() {
     return null;
   }
 
-  if (role === 'cashier') {
+  if (!allowed) {
     return <ForbiddenAccess />;
   }
 

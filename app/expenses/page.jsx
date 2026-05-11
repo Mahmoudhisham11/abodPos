@@ -7,8 +7,11 @@ import { HiOutlineSearch } from 'react-icons/hi';
 import styles from './styles.module.css';
 import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
+import ForbiddenAccess from '@/components/ForbiddenAccess';
+import useRoutePermission from '@/hooks/useRoutePermission';
 
 export default function Expenses() {
+  const allowed = useRoutePermission('/expenses');
   const [expenses, setExpenses] = useState([]);
   const [filteredExpenses, setFilteredExpenses] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -412,6 +415,10 @@ export default function Expenses() {
       }
     );
   };
+
+  if (!allowed) {
+    return <ForbiddenAccess />;
+  }
 
   if (isLoading) {
     return (
