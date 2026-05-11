@@ -3,10 +3,11 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '@/app/firebase';
 import { collection, getDocs, query, where, addDoc, updateDoc, doc, getDoc, deleteDoc, Timestamp } from 'firebase/firestore';
-import { HiOutlineSearch, HiOutlinePlus, HiOutlineMinus, HiOutlineTrash, HiDotsVertical } from 'react-icons/hi';
+import { HiOutlineSearch, HiOutlinePlus, HiOutlineMinus, HiOutlineTrash, HiDotsVertical, HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi';
 import { HiOutlineShoppingCart } from 'react-icons/hi2';
 import { HiOutlineCube } from 'react-icons/hi';
 import styles from './Cart.module.css';
+import { verifyProfitRevealPassword } from '@/lib/profitRevealHash';
 
 export default function Cart({ onInvoiceSaved }) {
   const router = useRouter();
@@ -23,6 +24,10 @@ export default function Cart({ onInvoiceSaved }) {
   const [walletNumber, setWalletNumber] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paidAmount, setPaidAmount] = useState('');
+  const [profitRevealHashHex, setProfitRevealHashHex] = useState('');
+  const [profitRevealVisible, setProfitRevealVisible] = useState(false);
+  const [profitPwdModalOpen, setProfitPwdModalOpen] = useState(false);
+  const [profitPwdInput, setProfitPwdInput] = useState('');
   const [walletNumbers, setWalletNumbers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -78,6 +83,28 @@ export default function Cart({ onInvoiceSaved }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shop]);
+
+  useEffect(() => {
+    if (!shop) {
+      setProfitRevealHashHex('');
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'shopSettings', shop.trim()));
+        if (cancelled) return;
+        const hex = snap.exists() ? snap.data()?.profitRevealPasswordSha256 : '';
+        setProfitRevealHashHex(typeof hex === 'string' ? hex : '');
+      } catch (error) {
+        console.error('Error loading shop profit settings:', error);
+        if (!cancelled) setProfitRevealHashHex('');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shop, showInvoiceModal]);
 
   // البحث في المنتجات وإضافة المنتج تلقائياً عند المطابقة التامة
   useEffect(() => {
@@ -454,11 +481,6 @@ export default function Cart({ onInvoiceSaved }) {
       showNotification('❌ يرجى إدخال مبلغ مدفوع صحيح', 'error');
       return;
     }
-    if (parsedPaidAmount > total) {
-      showNotification('❌ المبلغ المدفوع لا يمكن أن يكون أكبر من إجمالي الفاتورة', 'error');
-      return;
-    }
-
     const remainingAmount = Math.max(0, total - parsedPaidAmount);
     if (paymentMethod === 'ajal' && remainingAmount <= 0) {
       showNotification('❌ لا يمكن اختيار آجل عندما يكون المتبقي = 0', 'error');
@@ -653,6 +675,9 @@ export default function Cart({ onInvoiceSaved }) {
       setPaymentMethod('cash');
       setPaidAmount('');
       setShowInvoiceModal(false);
+      setProfitRevealVisible(false);
+      setProfitPwdModalOpen(false);
+      setProfitPwdInput('');
       
       // تحديث قائمة المنتجات
       await fetchProducts();
@@ -686,10 +711,45 @@ export default function Cart({ onInvoiceSaved }) {
 
   const invoiceTotal = calculateTotal();
   const paidAmountValue = Number.isFinite(parseFloat(paidAmount)) ? parseFloat(paidAmount) : 0;
-  const remainingAmountValue = Math.max(0, invoiceTotal - paidAmountValue);
+  /** أقل من الإجمالي: المتبقي على العميل | أكثر: الفكة (الباقي للعميل) */
+  const remainingAmountValue =
+    paidAmountValue >= invoiceTotal
+      ? paidAmountValue - invoiceTotal
+      : invoiceTotal - paidAmountValue;
+  const profitDisplayVisible = profitRevealVisible;
+
+  const handleProfitEyeClick = () => {
+    if (profitRevealVisible) {
+      setProfitRevealVisible(false);
+      return;
+    }
+    if (!profitRevealHashHex) {
+      showNotification('❌ لم يضبط المدير كلمة مرور إظهار الربح لهذا الفرع بعد', 'error');
+      return;
+    }
+    setProfitPwdModalOpen(true);
+    setProfitPwdInput('');
+  };
+
+  const handleProfitPwdSubmit = async (event) => {
+    event.preventDefault();
+    const shopKey = typeof window !== 'undefined' ? (localStorage.getItem('shop') || '').trim() : '';
+    const ok = await verifyProfitRevealPassword(profitPwdInput, shopKey, profitRevealHashHex);
+    if (!ok) {
+      showNotification('❌ كلمة المرور غير صحيحة', 'error');
+      return;
+    }
+    setProfitRevealVisible(true);
+    setProfitPwdModalOpen(false);
+    setProfitPwdInput('');
+  };
+
   const closeInvoiceModal = () => {
     setShowInvoiceModal(false);
     setPaidAmount('');
+    setProfitRevealVisible(false);
+    setProfitPwdModalOpen(false);
+    setProfitPwdInput('');
   };
 
   if (isLoading) {
@@ -922,8 +982,9 @@ export default function Cart({ onInvoiceSaved }) {
 
       {/* Modal الفاتورة */}
       {showInvoiceModal && (
-        <div className={styles.modalOverlay} onClick={closeInvoiceModal}>
-          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+        <>
+          <div className={styles.modalOverlay} onClick={closeInvoiceModal}>
+            <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <h3 className={styles.modalTitle}>معلومات الفاتورة</h3>
             
             <div className={styles.modalForm}>
@@ -1005,9 +1066,27 @@ export default function Cart({ onInvoiceSaved }) {
                   <span>الإجمالي:</span>
                   <span>{formatNumber(calculateSubtotal())} ج.م</span>
                 </div>
-                <div className={styles.modalSummaryRow}>
-                  <span>الربح:</span>
-                  <span>{formatNumber(calculateTotalProfit())} ج.م</span>
+                <div className={`${styles.modalSummaryRow} ${styles.modalSummaryRowProfit}`}>
+                  <div className={styles.profitLabelGroup}>
+                    <button
+                      type="button"
+                      className={styles.profitEyeBtn}
+                      onClick={handleProfitEyeClick}
+                      aria-label={profitRevealVisible ? 'إخفاء الربح' : 'إظهار الربح'}
+                    >
+                      {profitRevealVisible ? (
+                        <HiOutlineEyeOff className={styles.profitEyeIcon} />
+                      ) : (
+                        <HiOutlineEye className={styles.profitEyeIcon} />
+                      )}
+                    </button>
+                    <span>الربح:</span>
+                  </div>
+                  <span className={profitDisplayVisible ? undefined : styles.profitMasked}>
+                    {profitDisplayVisible
+                      ? `${formatNumber(calculateTotalProfit())} ج.م`
+                      : '••••••'}
+                  </span>
                 </div>
                 <div className={styles.modalSummaryRow}>
                   <span>الإجمالي النهائي:</span>
@@ -1025,12 +1104,13 @@ export default function Cart({ onInvoiceSaved }) {
                   placeholder="0.00"
                   step="0.01"
                   min="0"
-                  max={invoiceTotal}
                 />
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>المتبقي</label>
+                <label className={styles.formLabel}>
+                  {paidAmountValue > invoiceTotal ? 'الفكة (الباقي للعميل)' : 'المتبقي'}
+                </label>
                 <input
                   type="text"
                   value={`${formatNumber(remainingAmountValue)} ج.م`}
@@ -1057,7 +1137,43 @@ export default function Cart({ onInvoiceSaved }) {
               </div>
             </div>
           </div>
-        </div>
+          </div>
+          {profitPwdModalOpen && (
+            <div
+              className={styles.profitPwdOverlay}
+              onClick={() => setProfitPwdModalOpen(false)}
+              role="presentation"
+            >
+              <div className={styles.profitPwdModal} onClick={(e) => e.stopPropagation()} role="dialog">
+                <h4 className={styles.profitPwdTitle}>إظهار الربح</h4>
+                <p className={styles.profitPwdHint}>أدخل كلمة المرور التي ضبطها المدير في الإعدادات.</p>
+                <form className={styles.profitPwdForm} onSubmit={handleProfitPwdSubmit}>
+                  <input
+                    type="password"
+                    className={styles.formInput}
+                    value={profitPwdInput}
+                    onChange={(e) => setProfitPwdInput(e.target.value)}
+                    placeholder="كلمة المرور"
+                    autoComplete="off"
+                    autoFocus
+                  />
+                  <div className={styles.profitPwdActions}>
+                    <button
+                      type="button"
+                      className={styles.modalCancelBtn}
+                      onClick={() => setProfitPwdModalOpen(false)}
+                    >
+                      إلغاء
+                    </button>
+                    <button type="submit" className={styles.modalSaveBtn}>
+                      تأكيد
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Notification */}

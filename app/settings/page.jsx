@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, deleteDoc, doc, getDocs, query, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '@/app/firebase';
 import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
@@ -9,6 +9,7 @@ import styles from './styles.module.css';
 import { ROUTE_OVERRIDES_STORAGE_KEY, MANAGEABLE_ROUTES } from '@/lib/routeAccess';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useRoutePermission from '@/hooks/useRoutePermission';
+import { hashProfitRevealPassword } from '@/lib/profitRevealHash';
 
 export default function SettingsPage() {
   const allowedSettings = useRoutePermission('/settings');
@@ -34,6 +35,11 @@ export default function SettingsPage() {
   const [permissionsUser, setPermissionsUser] = useState(null);
   const [permissionsDraft, setPermissionsDraft] = useState({});
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
+
+  const [profitRevealPwdNew, setProfitRevealPwdNew] = useState('');
+  const [profitRevealPwdConfirm, setProfitRevealPwdConfirm] = useState('');
+  const [isSavingProfitReveal, setIsSavingProfitReveal] = useState(false);
+  const [profitRevealConfigured, setProfitRevealConfigured] = useState(false);
 
   const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
   const notificationTimerRef = useRef(null);
@@ -173,6 +179,65 @@ export default function SettingsPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isManager, currentShop]);
+
+  useEffect(() => {
+    if (!isManager || !String(currentShop || '').trim()) {
+      setProfitRevealConfigured(false);
+      return undefined;
+    }
+    const shopKey = String(currentShop).trim();
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'shopSettings', shopKey));
+        if (cancelled) return;
+        const hex = snap.exists() ? snap.data()?.profitRevealPasswordSha256 : '';
+        setProfitRevealConfigured(typeof hex === 'string' && hex.length > 0);
+      } catch (error) {
+        console.error('Error loading shop settings:', error);
+        if (!cancelled) setProfitRevealConfigured(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isManager, currentShop]);
+
+  const handleSaveProfitReveal = async (event) => {
+    event.preventDefault();
+    const shopKey = String(currentShop || '').trim();
+    if (!shopKey) {
+      showNotification('❌ لا يوجد فرع محدد للحساب', 'error');
+      return;
+    }
+    if (!profitRevealPwdNew || profitRevealPwdNew.length < 4) {
+      showNotification('❌ كلمة المرور يجب أن تكون 4 أحرف على الأقل', 'error');
+      return;
+    }
+    if (profitRevealPwdNew !== profitRevealPwdConfirm) {
+      showNotification('❌ التأكيد لا يطابق كلمة المرور الجديدة', 'error');
+      return;
+    }
+
+    setIsSavingProfitReveal(true);
+    try {
+      const profitRevealPasswordSha256 = await hashProfitRevealPassword(profitRevealPwdNew, shopKey);
+      await setDoc(
+        doc(db, 'shopSettings', shopKey),
+        { profitRevealPasswordSha256 },
+        { merge: true }
+      );
+      setProfitRevealPwdNew('');
+      setProfitRevealPwdConfirm('');
+      setProfitRevealConfigured(true);
+      showNotification('✅ تم حفظ كلمة مرور إظهار الربح للفرع الحالي');
+    } catch (error) {
+      console.error('Error saving profit reveal password:', error);
+      showNotification('❌ حدث خطأ أثناء الحفظ', 'error');
+    } finally {
+      setIsSavingProfitReveal(false);
+    }
+  };
 
   const managerStats = useMemo(() => {
     if (!isManager) return { total: 0, managers: 0, cashiers: 0, branches: 0 };
@@ -453,6 +518,51 @@ export default function SettingsPage() {
               </form>
             </section>
           </div>
+
+          {isManager && String(currentShop || '').trim() && (
+            <section className={styles.card}>
+              <h2 className={styles.cardTitle}>كلمة مرور إظهار الربح (الكاشير)</h2>
+              <p className={styles.cardHint}>
+                يُخفى إجمالي الربح في نافذة إتمام الفاتورة عن الكاشير حتى يُدخل هذا الرمز. يُخزَّن
+                للفرع الحالي فقط: <strong>{String(currentShop).trim()}</strong>
+              </p>
+              <p className={styles.cardHint}>
+                الحالة:{' '}
+                {profitRevealConfigured ? (
+                  <span className={styles.badgeOn}>تم ضبط كلمة المرور</span>
+                ) : (
+                  <span className={styles.badgeOff}>لم يُضبط بعد — سيُطلب من المدير الإعداد أولاً</span>
+                )}
+              </p>
+              <form className={styles.form} onSubmit={handleSaveProfitReveal}>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>كلمة المرور الجديدة</label>
+                  <input
+                    type="password"
+                    className={styles.input}
+                    value={profitRevealPwdNew}
+                    onChange={(e) => setProfitRevealPwdNew(e.target.value)}
+                    placeholder="أدخل كلمة مرور لإظهار الربح"
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div className={styles.fieldGroup}>
+                  <label className={styles.label}>تأكيد كلمة المرور</label>
+                  <input
+                    type="password"
+                    className={styles.input}
+                    value={profitRevealPwdConfirm}
+                    onChange={(e) => setProfitRevealPwdConfirm(e.target.value)}
+                    placeholder="أعد إدخال نفس كلمة المرور"
+                    autoComplete="new-password"
+                  />
+                </div>
+                <button className={styles.submitBtn} type="submit" disabled={isSavingProfitReveal}>
+                  {isSavingProfitReveal ? 'جاري الحفظ...' : 'حفظ كلمة مرور الربح'}
+                </button>
+              </form>
+            </section>
+          )}
 
           {isManager && (
             <>

@@ -10,6 +10,7 @@ import Cart from './Cart';
 import Invoices from './Invoices';
 import useRoutePermission from '@/hooks/useRoutePermission';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
+import LowStockAlertModal from './LowStockAlertModal';
 
 export default function Dashboard() {
   const allowed = useRoutePermission('/');
@@ -182,6 +183,7 @@ export default function Dashboard() {
 
   return (
     <div className={styles.dashboard}>
+      {shop?.trim() ? <LowStockAlertModal shop={shop.trim()} /> : null}
       <Topbar />
       <div className={styles.content}>
         <Sidebar activeNav="لوحة التحكم" />

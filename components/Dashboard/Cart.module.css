@@ -982,6 +982,93 @@
   color: var(--primary);
 }
 
+.modalSummaryRowProfit {
+  align-items: center;
+}
+
+.profitLabelGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-direction: row;
+}
+
+.profitEyeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.profitEyeBtn:hover {
+  color: var(--primary);
+  background-color: rgba(59, 130, 246, 0.08);
+}
+
+.profitEyeIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.profitMasked {
+  letter-spacing: 2px;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.profitPwdOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.profitPwdModal {
+  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  max-width: 400px;
+  width: 100%;
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+}
+
+.profitPwdTitle {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-family: 'Tajawal', sans-serif;
+}
+
+.profitPwdHint {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.profitPwdForm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.profitPwdActions {
+  display: flex;
+  gap: 12px;
+}
+
 .modalActions {
   display: flex;
   gap: 12px;

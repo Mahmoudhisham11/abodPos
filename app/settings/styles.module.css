@@ -60,6 +60,13 @@
   color: var(--text-primary);
 }
 
+.cardHint {
+  margin: 0 0 12px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
 .form {
   display: flex;
   flex-direction: column;
