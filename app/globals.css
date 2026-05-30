@@ -365,7 +365,7 @@ tfoot {
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     letter-spacing: 0.1px !important;
-    border-bottom: 0.2mm solid #000000 !important;
+    border-bottom: 0.5mm solid #000000 !important;
     padding-bottom: 0.3mm !important;
   }
 
@@ -375,7 +375,7 @@ tfoot {
     justify-content: space-between !important;
     gap: 1mm !important;
     width: 100% !important;
-    border-top: 0.2mm solid #000000 !important;
+    border-top: 0.5mm solid #000000 !important;
     padding-top: 0.35mm !important;
   }
 
