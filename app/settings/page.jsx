@@ -10,6 +10,7 @@ import { ROUTE_OVERRIDES_STORAGE_KEY, MANAGEABLE_ROUTES } from '@/lib/routeAcces
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useRoutePermission from '@/hooks/useRoutePermission';
 import { hashProfitRevealPassword } from '@/lib/profitRevealHash';
+import { HiOutlineEye, HiOutlineEyeSlash } from 'react-icons/hi2';
 
 export default function SettingsPage() {
   const allowedSettings = useRoutePermission('/settings');
@@ -25,7 +26,9 @@ export default function SettingsPage() {
   const [currentRole, setCurrentRole] = useState('');
 
   const [nameInput, setNameInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   const [users, setUsers] = useState([]);
   const [availableShops, setAvailableShops] = useState([]);
@@ -92,6 +95,7 @@ export default function SettingsPage() {
     setCurrentShop(shopFromStorage);
     setCurrentRole(roleFromStorage);
     setNameInput(userNameFromStorage);
+    setEmailInput(normalizedEmail);
 
     if (!normalizedEmail || !shopFromStorage) {
       setIsLoading(false);
@@ -106,6 +110,7 @@ export default function SettingsPage() {
       const userData = userDoc.data();
       setCurrentUserDocId(userDoc.id);
       setNameInput(userData.name || userNameFromStorage || '');
+      setPasswordInput(userData.password || '');
       setCurrentRole(userData.role || roleFromStorage || 'cashier');
       if (typeof window !== 'undefined') {
         localStorage.setItem('role', userData.role || roleFromStorage || 'cashier');
@@ -260,8 +265,13 @@ export default function SettingsPage() {
   const handleUpdateName = async (event) => {
     event.preventDefault();
     const normalizedName = nameInput.trim();
+    const normalizedEmail = emailInput.trim().toLowerCase();
     if (!normalizedName) {
       showNotification('❌ يرجى إدخال اسم صحيح', 'error');
+      return;
+    }
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      showNotification('❌ يرجى إدخال بريد إلكتروني صحيح', 'error');
       return;
     }
     if (!currentUserDocId) {
@@ -271,14 +281,34 @@ export default function SettingsPage() {
 
     setIsSavingName(true);
     try {
-      await updateDoc(doc(db, 'abodUsers', currentUserDocId), { name: normalizedName });
+      const emailChanged = normalizedEmail !== currentEmail;
+      if (emailChanged) {
+        const existing = await getDocs(
+          query(collection(db, 'abodUsers'), where('email', '==', normalizedEmail))
+        );
+        if (existing.docs.some((d) => d.id !== currentUserDocId)) {
+          showNotification('❌ البريد الإلكتروني مستخدم بالفعل', 'error');
+          return;
+        }
+      }
+
+      await updateDoc(doc(db, 'abodUsers', currentUserDocId), {
+        name: normalizedName,
+        email: normalizedEmail
+      });
       if (typeof window !== 'undefined') {
         localStorage.setItem('userName', normalizedName);
+        localStorage.setItem('email', normalizedEmail);
       }
-      showNotification('✅ تم تحديث الاسم بنجاح');
+      setCurrentEmail(normalizedEmail);
+      setEmailInput(normalizedEmail);
+      if (isManager) {
+        loadAllUsersForManager().catch(() => {});
+      }
+      showNotification('✅ تم تحديث بيانات الحساب بنجاح');
     } catch (error) {
-      console.error('Error updating name:', error);
-      showNotification('❌ حدث خطأ أثناء تحديث الاسم', 'error');
+      console.error('Error updating account:', error);
+      showNotification('❌ حدث خطأ أثناء تحديث بيانات الحساب', 'error');
     } finally {
       setIsSavingName(false);
     }
@@ -302,7 +332,6 @@ export default function SettingsPage() {
     setIsSavingPassword(true);
     try {
       await updateDoc(doc(db, 'abodUsers', currentUserDocId), { password: passwordInput });
-      setPasswordInput('');
       showNotification('✅ تم تحديث كلمة المرور بنجاح');
     } catch (error) {
       console.error('Error updating password:', error);
@@ -487,30 +516,49 @@ export default function SettingsPage() {
                 </div>
                 <div className={styles.fieldGroup}>
                   <label className={styles.label}>البريد الإلكتروني</label>
-                  <input type="email" className={styles.input} value={currentEmail} disabled />
+                  <input
+                    type="email"
+                    className={styles.input}
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="اكتب البريد الإلكتروني"
+                    autoComplete="email"
+                  />
                 </div>
                 <div className={styles.fieldGroup}>
                   <label className={styles.label}>الفرع</label>
                   <input type="text" className={styles.input} value={currentShop} disabled />
                 </div>
                 <button className={styles.submitBtn} type="submit" disabled={isSavingName}>
-                  {isSavingName ? 'جاري الحفظ...' : 'حفظ الاسم'}
+                  {isSavingName ? 'جاري الحفظ...' : 'حفظ البيانات'}
                 </button>
               </form>
             </section>
 
             <section className={styles.card}>
-              <h2 className={styles.cardTitle}>تغيير كلمة المرور</h2>
+              <h2 className={styles.cardTitle}>كلمة المرور</h2>
               <form className={styles.form} onSubmit={handleUpdatePassword}>
                 <div className={styles.fieldGroup}>
-                  <label className={styles.label}>كلمة المرور الجديدة</label>
-                  <input
-                    type="password"
-                    className={styles.input}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="أدخل كلمة المرور الجديدة"
-                  />
+                  <label className={styles.label}>كلمة المرور الحالية (يمكنك تعديلها)</label>
+                  <div className={styles.passwordWrap}>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      className={`${styles.input} ${styles.passwordInput}`}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="أدخل كلمة المرور"
+                      autoComplete="current-password"
+                    />
+                    <button
+                      type="button"
+                      className={styles.passwordToggle}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                    >
+                      {showPassword ? <HiOutlineEyeSlash /> : <HiOutlineEye />}
+                    </button>
+                  </div>
                 </div>
                 <button className={styles.submitBtn} type="submit" disabled={isSavingPassword}>
                   {isSavingPassword ? 'جاري الحفظ...' : 'تحديث كلمة المرور'}
