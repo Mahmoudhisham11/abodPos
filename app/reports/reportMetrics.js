@@ -1,4 +1,6 @@
 import { collection, getDocs, query, where } from 'firebase/firestore';
+import { classifyExpense, RETURN_PROFIT_KIND, splitExpenses } from '@/lib/returns';
+import { roundMoney } from '@/lib/money';
 
 export function parseDateRange(fromDateStr, toDateStr) {
   let fromDateObj = null;
@@ -87,7 +89,9 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     console.error('abodReports', e);
   }
 
-  let totalExpenses = 0;
+  // المصاريف: العادية تخصم من المبيعات والربح، ومصروفات المرتجع (مبلغ/ربح) كل واحدة من ناحيتها بس
+  // (قبل كده المرتجع كان بيتخصم من الربح مرتين: بالمبلغ وبالربح)
+  const expenseRows = [];
   let expenseCount = 0;
   try {
     const expensesQuery = query(collection(db, 'expensesReports'), where('shop', '==', shop));
@@ -95,8 +99,10 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     expensesSnapshot.forEach((docSnap) => {
       const data = docSnap.data();
       if (!shouldIncludeDocByDate(data, fromDateObj, toDateObj)) return;
+      expenseRows.push(data);
+      const kind = classifyExpense(data);
+      if (kind === RETURN_PROFIT_KIND) return; // ليس فلوس خارجة
       const amt = data.amount || 0;
-      totalExpenses += amt;
       expenseCount += 1;
       const d = extractDocDate(data);
       if (d) {
@@ -107,6 +113,8 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
   } catch (e) {
     console.error('expensesReports', e);
   }
+  const expenseSplit = splitExpenses(expenseRows);
+  const totalExpenses = expenseSplit.cashOut;
 
   let treasuryDeposits = 0;
   let treasuryWithdrawals = 0;
@@ -135,9 +143,11 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     console.error('reports', e);
   }
 
-  const netSales = totalSales - totalExpenses;
-  const displayTreasury = netSales + treasuryDeposits - treasuryWithdrawals;
-  const netProfit = totalProfit - totalExpenses;
+  totalSales = roundMoney(totalSales);
+  totalProfit = roundMoney(totalProfit);
+  const netSales = roundMoney(totalSales - expenseSplit.salesDeduction);
+  const displayTreasury = roundMoney(netSales + treasuryDeposits - treasuryWithdrawals);
+  const netProfit = roundMoney(totalProfit - expenseSplit.profitDeduction);
   const profitStatus = netProfit < 0 ? 'loss' : 'profit';
 
   return {
@@ -145,6 +155,10 @@ export async function loadShopMetrics(db, shop, fromDateStr, toDateStr) {
     totalSales,
     totalProfit,
     totalExpenses,
+    regularExpenses: expenseSplit.regular,
+    returnsAmount: expenseSplit.returnAmount,
+    returnsProfit: expenseSplit.returnProfit,
+    netSales,
     netProfit,
     displayTreasury,
     treasuryDeposits,

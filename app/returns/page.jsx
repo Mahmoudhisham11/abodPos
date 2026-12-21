@@ -1,7 +1,9 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { db } from '@/app/firebase';
-import { collection, getDocs, query, where, updateDoc, doc, getDoc, deleteDoc, addDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { buildPrintableInvoice, openPrintPage, paymentMethodLabel } from '@/lib/printableInvoice';
+import { buildPrintableReturn, isPhoneItem, itemFinalUnitPrice, processItemReturn, returnableQuantity } from '@/lib/returns';
 import { HiOutlineSearch, HiOutlineEye } from 'react-icons/hi';
 import { HiOutlineArrowUturnLeft } from 'react-icons/hi2';
 import styles from './styles.module.css';
@@ -82,9 +84,12 @@ export default function Returns() {
       return;
     }
 
+    const queryText = searchQuery.trim().toLowerCase();
     const filtered = invoices.filter(invoice => {
       const invoiceNumber = invoice.invoiceNumber?.toString() || '';
-      return invoiceNumber.includes(searchQuery);
+      const customer = (invoice.customerName || '').toLowerCase();
+      const serialMatch = Array.isArray(invoice.items) && invoice.items.some((it) => it?.serial && String(it.serial).includes(queryText));
+      return invoiceNumber.includes(queryText) || customer.includes(queryText) || serialMatch;
     });
     setFilteredInvoices(filtered);
   }, [searchQuery, invoices]);
@@ -195,19 +200,15 @@ export default function Returns() {
   };
 
   // فتح modal المرتجع
-  const handleReturnItem = (item) => {
-    setReturnItem(item);
-    setReturnQuantity(1);
-    
-    // حساب القيمة الابتدائية للموبايلات فقط
-    const isPhone = item.type === 'phone' || item.battery !== undefined;
-    if (isPhone) {
-      const finalSellPrice = (item.unitPrice || 0) - (item.itemDiscount || 0);
-      setReturnValue(finalSellPrice * 1); // القيمة الابتدائية لقطعة واحدة
-    } else {
-      setReturnValue(0);
+  const handleReturnItem = (item, index) => {
+    if (returnableQuantity(item) < 1) {
+      showNotification('❌ تم إرجاع كل الكمية من هذا الصنف بالفعل', 'error');
+      return;
     }
-    
+    setReturnItem({ ...item, index });
+    setReturnQuantity(1);
+    // القيمة الافتراضية = سعر القطعة بعد الخصم (للموبايل ممكن تتعدل لو هيتخصم استهلاك)
+    setReturnValue(itemFinalUnitPrice(item));
     setShowReturnModal(true);
   };
 
@@ -219,225 +220,59 @@ export default function Returns() {
     setReturnValue(0);
   };
 
+  const isReturnPhone = returnItem ? isPhoneItem(returnItem) : false;
+  const returnMaxRefund = returnItem ? itemFinalUnitPrice(returnItem) * returnQuantity : 0;
+
   // تأكيد المرتجع
   const confirmReturn = () => {
     if (!returnItem || !selectedInvoice) return;
 
-    // التحقق من صحة الكمية
-    if (returnQuantity < 1 || returnQuantity > returnItem.quantity) {
+    const maxQty = returnableQuantity(returnItem);
+    if (returnQuantity < 1 || returnQuantity > maxQty) {
       showNotification('❌ الكمية المدخلة غير صحيحة', 'error');
       return;
     }
 
-    // التحقق من قيمة المرتجع للموبايلات
-    const isPhone = returnItem.type === 'phone' || returnItem.battery !== undefined;
-    if (isPhone && returnValue <= 0) {
-      showNotification('❌ قيمة المرتجع يجب أن تكون أكبر من صفر', 'error');
+    if (isReturnPhone && (returnValue <= 0 || returnValue > returnMaxRefund + 0.001)) {
+      showNotification(`❌ قيمة المرتجع يجب أن تكون بين 0 و ${formatNumber(returnMaxRefund)} ج.م`, 'error');
       return;
     }
 
-    // popup تأكيد
-    const isFullReturn = returnQuantity === returnItem.quantity;
-    const confirmMsg = isFullReturn
-      ? `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم إرجاع المنتج للمخزن وحذفه من الفاتورة وإضافة المصروف.`
-      : `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم إرجاع المنتج للمخزن وتقليل كمية المنتج في الفاتورة وإضافة المصروف.`;
-    
+    const amount = isReturnPhone ? returnValue : returnMaxRefund;
+    const confirmMsg = `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم رد ${formatNumber(amount)} ج.م للعميل وإرجاع القطعة للمخزن وطباعة إشعار مرتجع.`;
+
     showConfirm(confirmMsg, async () => {
       await processReturn();
     });
   };
 
-  // معالجة المرتجع الفعلية
+  // معالجة المرتجع (Transaction واحدة: مخزون + تسجيل على الفاتورة + قيد المرتجع مرة واحدة)
   const processReturn = async () => {
     if (!returnItem || !selectedInvoice) return;
 
     setIsProcessingReturn(true);
+    const cashierName = typeof window !== 'undefined' ? localStorage.getItem('userName') || '' : '';
 
     try {
-      // 1. التحقق من وجود المنتج في products وإضافة/تحديث الكمية
-      const productRef = doc(db, 'products', returnItem.productId);
-      const productDoc = await getDoc(productRef);
-      
-      if (productDoc.exists()) {
-        // المنتج موجود: إضافة الكمية
-        const currentQuantity = productDoc.data().quantity || 0;
-        const newQuantity = currentQuantity + returnQuantity;
-        
-        // إذا كانت الكمية الجديدة = 0 أو أقل، حذف المنتج
-        if (newQuantity <= 0) {
-          await deleteDoc(productRef);
-        } else {
-          await updateDoc(productRef, {
-            quantity: newQuantity
-          });
-        }
-      } else {
-        // المنتج غير موجود: إعادة إنشائه بنفس معرف المستند الموجود في الفاتورة
-        const qty = parseInt(String(returnQuantity), 10) || 0;
-        const buyPrice = parseFloat(returnItem.buyPrice) || 0;
-        const sellPrice = parseFloat(returnItem.sellPrice ?? returnItem.unitPrice) || 0;
-        const codeRaw = returnItem.productCode;
-        let code = codeRaw;
-        if (codeRaw != null && codeRaw !== '') {
-          code = typeof codeRaw === 'number' ? codeRaw : parseInt(String(codeRaw), 10);
-          if (Number.isNaN(code)) code = codeRaw;
-        }
+      const result = await processItemReturn({
+        db,
+        shop,
+        sourceCollection: 'abodReports',
+        invoiceId: selectedInvoice.id,
+        itemIndex: returnItem.index,
+        quantity: returnQuantity,
+        refundAmount: isReturnPhone ? returnValue : undefined,
+        cashierName,
+      });
 
-        const productData = {
-          name: returnItem.productName,
-          quantity: qty,
-          buyPrice,
-          sellPrice,
-          type: returnItem.type || 'accessory',
-          shop,
-          date: new Date(),
-        };
-        if (code != null && code !== '') {
-          productData.code = code;
-        }
-
-        if (returnItem.type === 'phone' || returnItem.battery !== undefined) {
-          productData.battery = returnItem.battery || '0';
-          productData.storage = returnItem.storage || '0';
-          productData.serial = returnItem.serial || '0';
-          productData.box = returnItem.box !== undefined ? returnItem.box : true;
-          productData.tax = returnItem.tax !== undefined ? returnItem.tax : false;
-          productData.type = 'phone';
-        }
-
-        await setDoc(doc(db, 'products', returnItem.productId), productData);
-      }
-
-      // 2. تحديث الفاتورة في abodReports
-      const invoiceRef = doc(db, 'abodReports', selectedInvoice.id);
-      const invoiceDoc = await getDoc(invoiceRef);
-      const currentItems = invoiceDoc.data().items || [];
-      
-      let updatedItems;
-      if (returnQuantity === returnItem.quantity) {
-        // حذف المنتج من الفاتورة
-        updatedItems = currentItems.filter(item => item.productId !== returnItem.productId);
-      } else {
-        // تقليل الكمية
-        updatedItems = currentItems.map(item => {
-          if (item.productId === returnItem.productId) {
-            return {
-              ...item,
-              quantity: item.quantity - returnQuantity,
-              totalPrice: item.unitPrice * (item.quantity - returnQuantity)
-            };
-          }
-          return item;
-        });
-      }
-
-      // 3. التحقق من أن الفاتورة أصبحت فارغة
-      if (updatedItems.length === 0) {
-        // حذف الفاتورة نهائياً
-        await deleteDoc(invoiceRef);
-        
-        // إغلاق modal الفاتورة
-        setSelectedInvoice(null);
-        
-        // إعادة جلب قائمة الفواتير
-        await fetchInvoices();
-        
-        // إغلاق modal المرتجع
-        handleCloseReturnModal();
-        
-        showNotification(`✅ تم إرجاع ${returnQuantity} قطعة وحذف الفاتورة (لأنها أصبحت فارغة)`, 'success');
-      } else {
-        // إعادة حساب subtotal و total
-        const newSubtotal = updatedItems.reduce((sum, item) => sum + (item.totalPrice || 0), 0);
-        const discount = invoiceDoc.data().discount || 0;
-        const newTotal = Math.max(0, newSubtotal - discount);
-
-        await updateDoc(invoiceRef, {
-          items: updatedItems,
-          subtotal: newSubtotal,
-          total: newTotal
-        });
-
-        // إعادة جلب الفاتورة المحدثة
-        const updatedInvoiceDoc = await getDoc(invoiceRef);
-        if (updatedInvoiceDoc.exists()) {
-          setSelectedInvoice({
-            id: updatedInvoiceDoc.id,
-            ...updatedInvoiceDoc.data()
-          });
-        }
-
-        // إعادة جلب قائمة الفواتير
-        await fetchInvoices();
-
-        // إغلاق modal المرتجع
-        handleCloseReturnModal();
-        
-        showNotification(`✅ تم إرجاع ${returnQuantity} قطعة بنجاح`, 'success');
-      }
-
-      // 4. إضافة المصروفات في expenses
-      // تحديد إذا كان المنتج موبايل
-      const isPhone = returnItem.type === 'phone' || returnItem.battery !== undefined;
-      
-      // حساب المبلغ المرتجع
-      let returnAmount;
-      if (isPhone) {
-        // للموبايلات: استخدام قيمة المرتجع المدخلة
-        returnAmount = returnValue;
-      } else {
-        // للإكسسوارات: حساب سعر البيع النهائي بعد الخصم × الكمية
-        const finalSellPrice = (returnItem.unitPrice || 0) - (returnItem.itemDiscount || 0);
-        returnAmount = finalSellPrice * returnQuantity;
-      }
-      
-      // حساب الربح المرتجع
-      let returnProfit = 0;
-      if (isPhone) {
-        // للموبايلات: حساب الربح بناءً على قيمة المرتجع المدخلة
-        const buyPrice = returnItem.buyPrice || 0;
-        const totalBuyPrice = buyPrice * returnQuantity; // إجمالي سعر الشراء للكمية المرجعة
-        returnProfit = Math.max(0, returnValue - totalBuyPrice); // الربح = قيمة المرتجع - سعر الشراء
-      } else {
-        // للإكسسوارات: حساب الربح بناءً على النسبة من الربح الأصلي
-        if (returnItem.profit !== undefined && returnItem.profit !== null) {
-          // حساب الربح لكل قطعة من الربح الإجمالي
-          const profitPerUnit = returnItem.profit / (returnItem.quantity || 1);
-          returnProfit = profitPerUnit * returnQuantity;
-        } else {
-          // إذا لم يكن الربح محفوظاً، نحسبه من الفرق بين سعر البيع والشراء
-          const finalSellPrice = (returnItem.unitPrice || 0) - (returnItem.itemDiscount || 0);
-          const buyPrice = returnItem.buyPrice || 0;
-          const profitPerUnit = finalSellPrice - buyPrice;
-          returnProfit = profitPerUnit * returnQuantity;
-        }
-      }
-
-      // إضافة مصروف للمبلغ (يخصم من صافي المبيع)
-      const expenseDataAmount = {
-        shop: shop,
-        amount: returnAmount,
-        description: `مرتجع - ${returnItem.productName} (مبلغ)`,
-        date: Timestamp.fromDate(new Date()), // تاريخ اليوم الحالي
-        createdAt: new Date()
-      };
-      await addDoc(collection(db, 'expenses'), expenseDataAmount);
-
-      // إضافة مصروف للربح (يخصم من صافي الربح) - فقط إذا كان الربح أكبر من 0
-      if (returnProfit > 0) {
-        const expenseDataProfit = {
-          shop: shop,
-          amount: returnProfit,
-          description: `مرتجع - ${returnItem.productName} (ربح)`,
-          date: Timestamp.fromDate(new Date()), // تاريخ اليوم الحالي
-          createdAt: new Date()
-        };
-        await addDoc(collection(db, 'expenses'), expenseDataProfit);
-      }
-
+      setSelectedInvoice({ ...selectedInvoice, ...result.invoice, id: selectedInvoice.id });
+      await fetchInvoices();
+      handleCloseReturnModal();
+      showNotification(`✅ تم المرتجع رقم ${result.returnNumber} بقيمة ${formatNumber(result.amount)} ج.م`, 'success');
+      openPrintPage(buildPrintableReturn(result, cashierName), { newTab: true });
     } catch (error) {
       console.error('Error processing return:', error);
-      showNotification('❌ حدث خطأ أثناء معالجة المرتجع', 'error');
+      showNotification(`❌ ${error?.message || 'حدث خطأ أثناء معالجة المرتجع'}`, 'error');
     } finally {
       setIsProcessingReturn(false);
     }
@@ -482,7 +317,7 @@ export default function Returns() {
             <HiOutlineSearch className={styles.searchIcon} />
             <input
               type="text"
-              placeholder="ابحث برقم الفاتورة..."
+              placeholder="ابحث برقم الفاتورة أو اسم العميل أو IMEI..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className={styles.searchInput}
@@ -556,7 +391,7 @@ export default function Returns() {
                       <div className={styles.infoItem}>
                         <span className={styles.infoLabel}>طريقة الدفع:</span>
                         <span className={styles.infoValue}>
-                          {selectedInvoice.paymentMethod === 'wallet' ? 'محفظة' : 'نقدي'}
+                          {paymentMethodLabel(selectedInvoice.paymentMethod)}
                         </span>
                       </div>
                       {selectedInvoice.paymentMethod === 'wallet' && selectedInvoice.walletNumber && (
@@ -589,17 +424,24 @@ export default function Returns() {
                         {selectedInvoice.items && Array.isArray(selectedInvoice.items) && selectedInvoice.items.length > 0 ? (
                           selectedInvoice.items.map((item, index) => (
                             <div key={index} className={styles.tableRow}>
-                              <div className={styles.tableCell}>{item.productName || 'غير محدد'}</div>
+                              <div className={styles.tableCell}>
+                                {item.productName || 'غير محدد'}
+                                {item.serial && item.serial !== '0' ? <div style={{ fontSize: '0.8em', opacity: 0.75 }}>IMEI: {item.serial}</div> : null}
+                              </div>
                               <div className={styles.tableCell}>{item.productCode || '-'}</div>
-                              <div className={styles.tableCell}>{item.quantity || 0}</div>
+                              <div className={styles.tableCell}>
+                                {item.quantity || 0}
+                                {(item.returnedQuantity || 0) > 0 ? <div style={{ fontSize: '0.8em', color: 'var(--danger, #dc2626)' }}>مرتجع: {item.returnedQuantity}</div> : null}
+                              </div>
                               <div className={styles.tableCell}>{formatNumber(item.unitPrice || 0)} ج.م</div>
                               <div className={styles.tableCell}>{formatNumber(item.itemDiscount || 0)} ج.م</div>
                               <div className={styles.tableCell}>{formatNumber(item.totalPrice || 0)} ج.م</div>
                               <div className={styles.tableCell}>
                                 <button
                                   className={styles.returnBtn}
-                                  onClick={() => handleReturnItem(item)}
-                                  title="مرتجع"
+                                  onClick={() => handleReturnItem(item, index)}
+                                  disabled={returnableQuantity(item) < 1}
+                                  title={returnableQuantity(item) < 1 ? 'تم إرجاع الكمية بالكامل' : 'مرتجع'}
                                 >
                                   <HiOutlineArrowUturnLeft className={styles.returnIcon} />
                                   <span>مرتجع</span>
@@ -636,6 +478,12 @@ export default function Returns() {
                         <span className={styles.summaryLabel}>الإجمالي النهائي:</span>
                         <span className={styles.summaryValue}>{formatNumber(selectedInvoice.total || 0)} ج.م</span>
                       </div>
+                      {(selectedInvoice.returnedAmount || 0) > 0 && (
+                        <div className={styles.summaryItem}>
+                          <span className={styles.summaryLabel}>مرتجعات على الفاتورة:</span>
+                          <span className={styles.summaryValue}>-{formatNumber(selectedInvoice.returnedAmount)} ج.م</span>
+                        </div>
+                      )}
                       <div className={styles.summaryItem}>
                         <span className={styles.summaryLabel}>إجمالي الربح:</span>
                         <span className={styles.summaryValue} style={{ color: 'var(--success)' }}>
@@ -655,6 +503,12 @@ export default function Returns() {
                 </div>
 
                 <div className={styles.modalActions}>
+                  <button
+                    className={styles.modalCloseButton}
+                    onClick={() => openPrintPage(buildPrintableInvoice(selectedInvoice), { newTab: true })}
+                  >
+                    إعادة طباعة
+                  </button>
                   <button className={styles.modalCloseButton} onClick={handleCloseModal}>
                     إغلاق
                   </button>
@@ -685,8 +539,12 @@ export default function Returns() {
                       <span className={styles.returnInfoValue}>{returnItem.productCode || '-'}</span>
                     </div>
                     <div className={styles.returnInfoRow}>
-                      <span className={styles.returnInfoLabel}>الكمية الحالية:</span>
-                      <span className={styles.returnInfoValue}>{returnItem.quantity || 0} قطعة</span>
+                      <span className={styles.returnInfoLabel}>المتاح للإرجاع:</span>
+                      <span className={styles.returnInfoValue}>{returnableQuantity(returnItem)} قطعة</span>
+                    </div>
+                    <div className={styles.returnInfoRow}>
+                      <span className={styles.returnInfoLabel}>سعر القطعة بعد الخصم:</span>
+                      <span className={styles.returnInfoValue}>{formatNumber(itemFinalUnitPrice(returnItem))} ج.م</span>
                     </div>
                   </div>
 
@@ -697,33 +555,28 @@ export default function Returns() {
                     <input
                       type="number"
                       min="1"
-                      max={returnItem.quantity || 1}
+                      max={returnableQuantity(returnItem) || 1}
                       value={returnQuantity}
                       onChange={(e) => {
                         const value = parseInt(e.target.value) || 1;
-                        const maxQuantity = returnItem.quantity || 1;
+                        const maxQuantity = returnableQuantity(returnItem) || 1;
                         const newQuantity = Math.min(Math.max(1, value), maxQuantity);
                         setReturnQuantity(newQuantity);
                         
-                        // تحديث قيمة المرتجع تلقائياً للموبايلات
-                        const isPhone = returnItem.type === 'phone' || returnItem.battery !== undefined;
-                        if (isPhone) {
-                          const finalSellPrice = (returnItem.unitPrice || 0) - (returnItem.itemDiscount || 0);
-                          setReturnValue(finalSellPrice * newQuantity);
-                        }
+                        setReturnValue(itemFinalUnitPrice(returnItem) * newQuantity);
                       }}
                       className={styles.returnQuantityInput}
                     />
                     <span className={styles.returnQuantityHint}>
-                      (الحد الأقصى: {returnItem.quantity || 0} قطعة)
+                      (الحد الأقصى: {returnableQuantity(returnItem)} قطعة)
                     </span>
                   </div>
 
                   {/* حقل قيمة المرتجع للموبايلات فقط */}
-                  {(returnItem.type === 'phone' || returnItem.battery !== undefined) && (
+                  {isReturnPhone && (
                     <div className={styles.returnValueSection}>
                       <label className={styles.returnValueLabel}>
-                        قيمة المرتجع (ج.م):
+                        قيمة المرتجع للعميل (ج.م) — أقصى {formatNumber(returnMaxRefund)}:
                       </label>
                       <input
                         type="number"
@@ -740,7 +593,7 @@ export default function Returns() {
                   )}
 
                   <div className={styles.returnWarning}>
-                    <p>⚠️ سيتم إرجاع المنتج للمخزن وحذفه من الفاتورة وإضافة المصروف</p>
+                    <p>⚠️ سيتم إرجاع القطعة للمخزن وتسجيل إشعار مرتجع على الفاتورة (الفاتورة الأصلية لا تُحذف)</p>
                   </div>
                 </div>
 

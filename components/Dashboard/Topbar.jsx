@@ -10,7 +10,7 @@ import { HiOutlineXCircle } from 'react-icons/hi2';
 import { usePathname } from 'next/navigation';
 import { useTheme } from '@/contexts/ThemeContext';
 import { db } from '@/app/firebase';
-import { collection, getDocs, query, where, addDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, getDocs, query, where, doc, writeBatch } from 'firebase/firestore';
 
 export default function Topbar() {
   const pathname = usePathname();
@@ -216,33 +216,25 @@ export default function Topbar() {
     setIsProcessing(true);
 
     try {
-      const salesQuery = query(
-        collection(db, 'sales'),
-        where('shop', '==', shopId)
-      );
-      const salesSnapshot = await getDocs(salesQuery);
+      // النقل بيتم على دفعات (writeBatch) — كل دفعة يا تتم كلها يا متتمش.
+      // المستند بيتنسخ بنفس الـ ID، فلو حصل انقطاع وأعدت التقفيل مفيش فواتير هتتكرر.
+      const moveCollection = async (fromName, toName) => {
+        const snapshot = await getDocs(query(collection(db, fromName), where('shop', '==', shopId)));
+        const docs = snapshot.docs;
+        const CHUNK = 200; // كل مستند = عمليتين (نسخ + حذف)، والحد 500 عملية للدفعة
+        for (let i = 0; i < docs.length; i += CHUNK) {
+          const batch = writeBatch(db);
+          for (const docSnapshot of docs.slice(i, i + CHUNK)) {
+            batch.set(doc(db, toName, docSnapshot.id), { ...docSnapshot.data(), shiftClosedAt: new Date() });
+            batch.delete(doc(db, fromName, docSnapshot.id));
+          }
+          await batch.commit();
+        }
+        return docs.length;
+      };
 
-      let salesCount = 0;
-      for (const docSnapshot of salesSnapshot.docs) {
-        const data = docSnapshot.data();
-        await addDoc(collection(db, 'abodReports'), data);
-        await deleteDoc(doc(db, 'sales', docSnapshot.id));
-        salesCount++;
-      }
-
-      const expensesQuery = query(
-        collection(db, 'expenses'),
-        where('shop', '==', shopId)
-      );
-      const expensesSnapshot = await getDocs(expensesQuery);
-
-      let expensesCount = 0;
-      for (const docSnapshot of expensesSnapshot.docs) {
-        const data = docSnapshot.data();
-        await addDoc(collection(db, 'expensesReports'), data);
-        await deleteDoc(doc(db, 'expenses', docSnapshot.id));
-        expensesCount++;
-      }
+      const salesCount = await moveCollection('sales', 'abodReports');
+      const expensesCount = await moveCollection('expenses', 'expensesReports');
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('shiftClosed'));

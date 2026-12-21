@@ -2,6 +2,8 @@
 import { useState, useEffect } from 'react';
 import { db } from '@/app/firebase';
 import { collection, getDocs, query, where } from 'firebase/firestore';
+import { splitExpenses } from '@/lib/returns';
+import { roundMoney } from '@/lib/money';
 import styles from './styles.module.css';
 import Topbar from './Topbar';
 import Sidebar from './Sidebar';
@@ -65,51 +67,27 @@ export default function Dashboard() {
       });
 
       // جلب جميع المصاريف من expenses collection
-      let totalExpenses = 0;
-      let totalAmountExpenses = 0; // مصروفات المبلغ (تخصم من صافي المبيع)
-      let totalProfitExpenses = 0; // مصروفات الربح (تخصم من صافي الربح)
-      
+      const expenseRows = [];
       try {
-        let expensesSnapshot;
-        try {
-          const expensesQuery = query(
-            collection(db, 'expenses'),
-            where('shop', '==', shop)
-          );
-          expensesSnapshot = await getDocs(expensesQuery);
-        } catch (error) {
-          console.error('Error fetching expenses:', error);
-          expensesSnapshot = { docs: [] };
-        }
-
-        expensesSnapshot.forEach((doc) => {
-          const data = doc.data();
-          const amount = data.amount || 0;
-          const description = data.description || '';
-          
-          totalExpenses += amount;
-          
-          // فصل مصروفات المبلغ عن مصروفات الربح بناءً على الوصف
-          if (description.includes('(مبلغ)')) {
-            totalAmountExpenses += amount;
-          } else if (description.includes('(ربح)')) {
-            totalProfitExpenses += amount;
-          } else {
-            // للمصاريف العادية (غير المرتجعات)، نضيفها لكلا النوعين
-            totalAmountExpenses += amount;
-            totalProfitExpenses += amount;
-          }
-        });
+        const expensesQuery = query(collection(db, 'expenses'), where('shop', '==', shop));
+        const expensesSnapshot = await getDocs(expensesQuery);
+        expensesSnapshot.forEach((d) => expenseRows.push(d.data()));
       } catch (error) {
-        // إذا لم يكن collection موجوداً، تجاهل الخطأ
-        console.log('Expenses collection not found or error:', error);
+        console.error('Error fetching expenses:', error);
       }
+      // المصاريف العادية تخصم من الاتنين، ومصروفات المرتجع (مبلغ) من المبيعات و(ربح) من الربح
+      const split = splitExpenses(expenseRows);
+      const totalExpenses = split.cashOut;
+      const totalAmountExpenses = split.salesDeduction;
+      const totalProfitExpenses = split.profitDeduction;
+      totalSales = roundMoney(totalSales);
+      totalProfit = roundMoney(totalProfit);
 
       setDailySales(totalSales);
       setDailyProfit(totalProfit);
       setDailyExpenses(totalExpenses);
-      setNetProfit(totalProfit - totalProfitExpenses);
-      setNetSales(totalSales - totalAmountExpenses);
+      setNetProfit(roundMoney(totalProfit - totalProfitExpenses));
+      setNetSales(roundMoney(totalSales - totalAmountExpenses));
     } catch (error) {
       console.error('Error fetching stats:', error);
     } finally {

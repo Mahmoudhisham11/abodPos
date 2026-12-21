@@ -35,7 +35,12 @@ export default function LowStockAlertModal({ shop }) {
         }));
 
         const low = list
-          .filter((p) => Number(p.quantity ?? 0) <= 3)
+          .filter((p) => {
+            const qty = Number(p.quantity ?? 0);
+            // جهاز بـ IMEI اتباع (كميته صفر) مش نقص مخزون
+            const soldUniquePhone = p.type === 'phone' && p.serial && p.serial !== '0' && qty <= 0;
+            return qty <= 3 && !soldUniquePhone;
+          })
           .sort((a, b) => {
             const qa = Number(a.quantity ?? 0);
             const qb = Number(b.quantity ?? 0);

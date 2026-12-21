@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import ReceiptSettingsCard from '@/components/ReceiptSettingsCard';
 import { db } from '@/app/firebase';
 import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
@@ -562,6 +563,10 @@ export default function SettingsPage() {
                 </button>
               </form>
             </section>
+          )}
+
+          {isManager && String(currentShop || '').trim() && (
+            <ReceiptSettingsCard shop={String(currentShop).trim()} styles={styles} onNotify={showNotification} />
           )}
 
           {isManager && (

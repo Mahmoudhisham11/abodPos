@@ -2,7 +2,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '@/app/firebase';
-import { collection, getDocs, query, where, addDoc, updateDoc, doc, getDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { collection, getDocs, query, where, doc, getDoc, runTransaction, Timestamp } from 'firebase/firestore';
+import { roundMoney } from '@/lib/money';
+import { getCounterBase, reserveInTransaction } from '@/lib/shopCounters';
 import { HiOutlineSearch, HiOutlinePlus, HiOutlineMinus, HiOutlineTrash, HiDotsVertical, HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi';
 import { HiOutlineShoppingCart } from 'react-icons/hi2';
 import { HiOutlineCube } from 'react-icons/hi';
@@ -106,37 +108,77 @@ export default function Cart({ onInvoiceSaved }) {
     };
   }, [shop, showInvoiceModal]);
 
-  // البحث في المنتجات وإضافة المنتج تلقائياً عند المطابقة التامة
-  useEffect(() => {
-    if (!searchQuery.trim() || products.length === 0) {
-      return;
-    }
-
-    const normalizedQuery = searchQuery.trim();
-    const lowerQuery = normalizedQuery.toLowerCase();
-    const firstChar = normalizedQuery.charAt(0);
-    const isCodeSearch = /\d/.test(firstChar);
-
-    // لو بدأ برقم نطابق بالكود، ولو بدأ بحرف نطابق بالاسم
-    const exactMatch = products.find(product => {
-      const productCode = product.code?.toString() || '';
-      const productName = product.name?.toLowerCase() || '';
-      return isCodeSearch ? productCode === normalizedQuery : productName === lowerQuery;
+  /**
+   * إيجاد منتج مطابق تماماً: كود السيستم، باركود المصنع، IMEI/سيريال الموبايل، أو الاسم،
+   * أو صيغة اختيار القائمة "كود - اسم".
+   */
+  const findExactProduct = (rawQuery) => {
+    const q = String(rawQuery ?? '').trim();
+    if (!q) return null;
+    const lower = q.toLowerCase();
+    const byIdentifier = products.find((p) => {
+      const code = p.code?.toString() || '';
+      const barcode = p.barcode?.toString().trim() || '';
+      const serial = p.serial?.toString().trim() || '';
+      return code === q || (barcode && barcode === q) || (serial && serial !== '0' && serial === q);
     });
-
-    // إذا وُجد منتج واحد مطابق تماماً، إضافته تلقائياً
-    if (exactMatch) {
-      addToCart(exactMatch);
-      setSearchQuery('');
+    if (byIdentifier) return byIdentifier;
+    const byName = products.filter((p) => (p.name?.toLowerCase() || '') === lower);
+    if (byName.length === 1) return byName[0];
+    const dash = q.indexOf(' - ');
+    if (dash > 0) {
+      const codePart = q.slice(0, dash).trim();
+      return products.find((p) => (p.code?.toString() || '') === codePart) || null;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, products]);
+    return null;
+  };
+
+  const tryAddFromSearch = (rawQuery) => {
+    const product = findExactProduct(rawQuery);
+    if (product) {
+      addToCart(product);
+      setSearchQuery('');
+      return true;
+    }
+    return false;
+  };
+
+  // الإضافة بتتم عند Enter (جهاز الباركود بيبعت Enter بعد الكود) أو عند الاختيار من القائمة،
+  // مش أثناء الكتابة — عشان كود "12" ميتضافش وإنت لسه بتكتب "123".
+  const handleSearchKeyDown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    if (tryAddFromSearch(searchQuery)) return;
+    if (productSearchOptions.length === 1) {
+      const only = products.find((p) => p.id === productSearchOptions[0].id);
+      if (only) {
+        addToCart(only);
+        setSearchQuery('');
+        return;
+      }
+    }
+    showNotification('❌ لا يوجد منتج مطابق لهذا الكود/الاسم', 'error');
+  };
+
+  const handleSearchChange = (e) => {
+    const value = e.target.value;
+    setSearchQuery(value);
+    // الاختيار من datalist أو اللصق مش بيكون insertText — هنا بس نضيف فوراً
+    const inputType = e.nativeEvent?.inputType;
+    const isTyping = inputType === 'insertText' || (inputType && inputType.startsWith('delete'));
+    if (!isTyping && value.trim()) {
+      tryAddFromSearch(value);
+    }
+  };
 
   const productSearchOptions = useMemo(() => {
     if (!products.length) return [];
+    // المنتجات اللي خلصت (كمية صفر) مش بتظهر في القائمة، لكن لو اتعمل لها سكان هتظهر رسالة "غير متوفر"
+    const inStock = products.filter((p) => (Number(p.quantity) || 0) > 0);
     const normalizedQuery = searchQuery.trim();
     if (!normalizedQuery) {
-      return products.map((product) => ({
+      return inStock.map((product) => ({
         id: product.id,
         value: `${product.code || ''} - ${product.name || ''}`
       }));
@@ -146,11 +188,15 @@ export default function Cart({ onInvoiceSaved }) {
     const isCodeSearch = /\d/.test(firstChar);
     const lowered = normalizedQuery.toLowerCase();
 
-    return products
+    return inStock
       .filter((product) => {
         const code = product.code?.toString() || '';
+        const barcode = product.barcode?.toString() || '';
+        const serial = product.serial && product.serial !== '0' ? product.serial.toString() : '';
         const name = product.name?.toLowerCase() || '';
-        return isCodeSearch ? code.includes(normalizedQuery) : name.includes(lowered);
+        return isCodeSearch
+          ? code.includes(normalizedQuery) || barcode.includes(normalizedQuery) || serial.includes(normalizedQuery)
+          : name.includes(lowered);
       })
       .map((product) => ({
         id: product.id,
@@ -283,15 +329,15 @@ export default function Cart({ onInvoiceSaved }) {
 
   // حساب إجمالي منتج بعد خصمه
   const calculateItemTotal = (item) => {
-    const finalPrice = item.sellPrice - (item.itemDiscount || 0);
-    return finalPrice * item.quantity;
+    const finalPrice = roundMoney((Number(item.sellPrice) || 0) - (item.itemDiscount || 0));
+    return roundMoney(finalPrice * item.quantity);
   };
 
   // حساب الربح من منتج
   const calculateProfit = (item) => {
-    const finalPrice = item.sellPrice - (item.itemDiscount || 0);
-    const profitPerUnit = finalPrice - (item.buyPrice || 0);
-    return profitPerUnit * item.quantity;
+    const finalPrice = (Number(item.sellPrice) || 0) - (item.itemDiscount || 0);
+    const profitPerUnit = finalPrice - (Number(item.buyPrice) || 0);
+    return roundMoney(profitPerUnit * item.quantity);
   };
 
   // حساب مجموع أرباح جميع المنتجات
@@ -299,14 +345,14 @@ export default function Cart({ onInvoiceSaved }) {
     return cartItems.reduce((sum, item) => sum + calculateProfit(item), 0);
   };
 
-  // حساب الإجمالي قبل الخصم
+  // حساب الإجمالي بعد خصم الأصناف
   const calculateSubtotal = () => {
-    return cartItems.reduce((sum, item) => sum + calculateItemTotal(item), 0);
+    return roundMoney(cartItems.reduce((sum, item) => sum + calculateItemTotal(item), 0));
   };
 
   // حساب إجمالي الخصم من جميع المنتجات
   const calculateTotalDiscount = () => {
-    return cartItems.reduce((sum, item) => sum + (item.itemDiscount || 0) * item.quantity, 0);
+    return roundMoney(cartItems.reduce((sum, item) => sum + (item.itemDiscount || 0) * item.quantity, 0));
   };
 
   // حساب الضريبة (يمكن تعديلها لاحقاً)
@@ -423,37 +469,10 @@ export default function Cart({ onInvoiceSaved }) {
     return num;
   };
 
-  // حساب رقم الفاتورة التالي
-  const getNextInvoiceNumber = async () => {
-    if (!shop) return 1001;
-
-    try {
-      const q = query(collection(db, 'sales'), where('shop', '==', shop));
-      const snapshot = await getDocs(q);
-
-      if (snapshot.empty) {
-        return 1001;
-      }
-
-      const invoiceNumbers = snapshot.docs
-        .map(doc => doc.data().invoiceNumber)
-        .filter(num => num != null)
-        .map(num => typeof num === 'string' ? parseInt(num) : num);
-
-      if (invoiceNumbers.length === 0) {
-        return 1001;
-      }
-
-      const maxNumber = Math.max(...invoiceNumbers);
-      return maxNumber + 1;
-    } catch (error) {
-      console.error('Error calculating next invoice number:', error);
-      return 1001;
-    }
-  };
-
-  // حفظ الفاتورة
+  // حفظ الفاتورة — كل العمليات (رقم الفاتورة، خصم المخزون، المحفظة، الدين) في Transaction واحدة:
+  // يا تتم كلها يا متتمش خالص، ومفيش جهازين يبيعوا نفس القطعة أو ياخدوا نفس رقم الفاتورة.
   const handleSaveInvoice = async () => {
+    if (isSaving) return;
     if (cartItems.length === 0) {
       showNotification('❌ الفاتورة فارغة', 'error');
       return;
@@ -475,13 +494,13 @@ export default function Cart({ onInvoiceSaved }) {
       }
     }
 
-    const total = calculateTotal();
-    const parsedPaidAmount = parseFloat(paidAmount);
-    if (!Number.isFinite(parsedPaidAmount) || parsedPaidAmount < 0) {
+    const total = roundMoney(calculateTotal());
+    const tenderedAmount = roundMoney(parseFloat(paidAmount));
+    if (!Number.isFinite(parseFloat(paidAmount)) || tenderedAmount < 0) {
       showNotification('❌ يرجى إدخال مبلغ مدفوع صحيح', 'error');
       return;
     }
-    const remainingAmount = Math.max(0, total - parsedPaidAmount);
+    const remainingAmount = roundMoney(Math.max(0, total - tenderedAmount));
     if (paymentMethod === 'ajal' && remainingAmount <= 0) {
       showNotification('❌ لا يمكن اختيار آجل عندما يكون المتبقي = 0', 'error');
       return;
@@ -491,13 +510,20 @@ export default function Cart({ onInvoiceSaved }) {
       showNotification('❌ عند اختيار نقدي/محفظة لازم يكون المدفوع = إجمالي الفاتورة (المتبقي يجب أن يكون 0)', 'error');
       return;
     }
+    if (paymentMethod === 'wallet' && tenderedAmount > total) {
+      showNotification('❌ في الدفع بالمحفظة المدفوع لازم يساوي الإجمالي بالظبط', 'error');
+      return;
+    }
+    // المبلغ اللي دخل الدرج فعلاً (الفكة مش جزء من الفاتورة)
+    const paidAmountValue = roundMoney(Math.min(tenderedAmount, total));
+    const changeAmount = roundMoney(Math.max(0, tenderedAmount - total));
+    const cashierName = typeof window !== 'undefined' ? localStorage.getItem('userName') || '' : '';
 
     setIsSaving(true);
 
     try {
-      let walletNumberDoc = null;
-      let walletCurrentAmount = 0;
       const trimmedWalletNumber = walletNumber.trim();
+      let walletRef = null;
 
       // التحقق من وجود رقم المحفظة قبل استكمال حفظ الفاتورة
       if (paymentMethod === 'wallet') {
@@ -513,33 +539,34 @@ export default function Cart({ onInvoiceSaved }) {
           setIsSaving(false);
           return;
         }
-
-        walletNumberDoc = walletSnapshot.docs[0];
-        walletCurrentAmount = Number(walletNumberDoc.data()?.amount) || 0;
+        walletRef = doc(db, 'numbers', walletSnapshot.docs[0].id);
       }
 
-      // حساب رقم الفاتورة (لعادي/محفظة نسلسل من sales، أما آجل فنستخدم timestamp لتجنب التكرار لأن sales لن تُكتب)
-      const invoiceNumber =
-        paymentMethod === 'ajal' ? Date.now() : await getNextInvoiceNumber();
+      const invoiceBase = await getCounterBase(db, shop, 'lastInvoiceNumber');
+      const saleRef = doc(collection(db, 'sales'));
+      const now = new Date();
 
-      // إعداد بيانات الفاتورة
-      const invoiceItems = cartItems.map(item => {
+      // إعداد أسطر الفاتورة
+      const invoiceItems = cartItems.map((item) => {
+        const unitPrice = roundMoney(item.sellPrice);
+        const itemDiscount = roundMoney(item.itemDiscount || 0);
         const invoiceItem = {
           productId: item.id,
           productCode: item.code,
           productName: item.name,
           quantity: item.quantity,
-          unitPrice: item.sellPrice,
-          itemDiscount: item.itemDiscount || 0,
-          finalPrice: item.sellPrice - (item.itemDiscount || 0),
-          totalPrice: calculateItemTotal(item),
-          buyPrice: item.buyPrice || 0,
-          sellPrice: item.sellPrice,
-          profit: calculateProfit(item),
-          type: item.type || 'accessory'
+          unitPrice,
+          itemDiscount,
+          finalPrice: roundMoney(unitPrice - itemDiscount),
+          totalPrice: roundMoney(calculateItemTotal(item)),
+          buyPrice: roundMoney(item.buyPrice || 0),
+          sellPrice: unitPrice,
+          profit: roundMoney(calculateProfit(item)),
+          type: item.type || 'accessory',
         };
+        if (item.barcode) invoiceItem.barcode = item.barcode;
 
-        // إضافة البيانات الإضافية للموبايل فقط إذا كانت موجودة (لتجنب undefined)
+        // بيانات الموبايل (IMEI/المساحة/البطارية/الضمان) — تظهر في الفاتورة المطبوعة
         if (item.type === 'phone') {
           if (item.battery !== undefined) invoiceItem.battery = item.battery;
           if (item.storage !== undefined) invoiceItem.storage = item.storage;
@@ -547,118 +574,143 @@ export default function Cart({ onInvoiceSaved }) {
           if (item.box !== undefined) invoiceItem.box = item.box;
           if (item.tax !== undefined) invoiceItem.tax = item.tax;
         }
+        if (item.warrantyMonths != null && item.warrantyMonths !== '') {
+          invoiceItem.warrantyMonths = Number(item.warrantyMonths) || 0;
+        }
 
         return invoiceItem;
       });
 
-      const subtotal = calculateSubtotal();
-      const totalProfit = calculateTotalProfit();
+      const grossSubtotal = roundMoney(calculateGrossRetailSubtotal());
+      const totalDiscount = roundMoney(calculateTotalDiscount());
+      const totalProfit = roundMoney(calculateTotalProfit());
+      const debtPersonName = customerName.trim() || 'غير معروف';
 
-      const invoiceData = {
-        invoiceNumber,
-        shop,
-        customerName: customerName.trim() || '',
-        customerPhone: customerPhone.trim() || '',
-        paymentMethod,
-        walletNumber: paymentMethod === 'wallet' ? trimmedWalletNumber : '',
-        items: invoiceItems,
-        subtotal,
-        total,
-        paidAmount: parsedPaidAmount,
-        remainingAmount,
-        totalProfit,
-        date: new Date(),
-        createdAt: new Date()
-      };
+      const invoiceNumber = await runTransaction(db, async (tx) => {
+        // ===== القراءات (لازم كلها قبل أي كتابة) =====
+        const productRefs = invoiceItems.map((it) => doc(db, 'products', it.productId));
+        const productSnaps = [];
+        for (const ref of productRefs) productSnaps.push(await tx.get(ref));
+        const walletSnap = walletRef ? await tx.get(walletRef) : null;
+        const counter = await reserveInTransaction(tx, db, shop, 'lastInvoiceNumber', invoiceBase, 1);
 
-      // حفظ الفاتورة أو إنشاء دين (آجل لا يُسجل في sales)
-      if (paymentMethod === 'ajal') {
-        const debtPersonName = customerName.trim() || 'غير معروف';
-        const debtPhone = customerPhone.trim() || '';
-
-        const debtRef = await addDoc(collection(db, 'abodDebts'), {
-          shop,
-          type: 'creditor',
-          personName: debtPersonName,
-          phone: debtPhone,
-          amount: remainingAmount,
-          note: `آجل - فاتورة رقم ${invoiceNumber} (مدفوع: ${parsedPaidAmount.toFixed(2)})`,
-          createdAt: Timestamp.fromDate(new Date()),
-          updatedAt: Timestamp.fromDate(new Date())
-        });
-
-        // إنشاء أثر الخزينة مثل منطق صفحة الديون
-        const treasuryImpact = -remainingAmount; // creditor => سحب
-        const treasuryType = treasuryImpact > 0 ? 'deposit' : 'withdrawal';
-
-        await addDoc(collection(db, 'treasury'), {
-          shop,
-          type: treasuryType,
-          amount: Math.abs(treasuryImpact),
-          description: `Debt create creditor - ${debtPersonName}`,
-          debtId: debtRef.id,
-          personName: debtPersonName,
-          source: 'debt',
-          date: Timestamp.fromDate(new Date()),
-          createdAt: new Date()
-        });
-      } else {
-        await addDoc(collection(db, 'sales'), invoiceData);
-      }
-
-      // في حالة الدفع بالمحفظة: تحديث amount في numbers وإضافة عملية في operations
-      if (paymentMethod === 'wallet' && walletNumberDoc) {
-        await updateDoc(doc(db, 'numbers', walletNumberDoc.id), {
-          amount: walletCurrentAmount + parsedPaidAmount
-        });
-
-        await addDoc(collection(db, 'operations'), {
-          commation: '0',
-          operationVal: String(parsedPaidAmount),
-          phone: trimmedWalletNumber,
-          receiver: '',
-          notes: '',
-          shop,
-          type: 'استلام',
-          userName: 'سيستم المحل',
-          createdAt: new Date()
-        });
-      }
-
-      // تحديث كمية المنتجات في المخزن
-      for (const item of invoiceItems) {
-        const productRef = doc(db, 'products', item.productId);
-        const productDoc = await getDoc(productRef);
-        
-        if (productDoc.exists()) {
-          const currentQuantity = productDoc.data().quantity || 0;
-          const newQuantity = currentQuantity - item.quantity;
-          
-          // إذا كانت الكمية الجديدة = 0 أو أقل، حذف المنتج
-          if (newQuantity <= 0) {
-            await deleteDoc(productRef);
-          } else {
-            await updateDoc(productRef, {
-              quantity: newQuantity
-            });
+        productSnaps.forEach((snap, i) => {
+          const it = invoiceItems[i];
+          if (!snap.exists()) {
+            throw new Error(`STOCK:المنتج «${it.productName}» لم يعد موجوداً في المخزن`);
           }
+          const available = Number(snap.data().quantity) || 0;
+          if (available < it.quantity) {
+            throw new Error(`STOCK:الكمية المتاحة من «${it.productName}» الآن ${available} فقط`);
+          }
+        });
+        if (walletRef && !walletSnap?.exists()) {
+          throw new Error('STOCK:رقم المحفظة لم يعد موجوداً');
         }
-      }
 
-      // حفظ نسخة مبسطة من بيانات الفاتورة في localStorage لاستخدامها في صفحة الطباعة
+        const number = counter.first;
+
+        // ===== الكتابات =====
+        counter.commit();
+
+        tx.set(saleRef, {
+          invoiceNumber: number,
+          shop,
+          customerName: customerName.trim() || '',
+          customerPhone: customerPhone.trim() || '',
+          paymentMethod,
+          walletNumber: paymentMethod === 'wallet' ? trimmedWalletNumber : '',
+          items: invoiceItems,
+          grossSubtotal,
+          totalDiscount,
+          subtotal: total,
+          total,
+          paidAmount: paidAmountValue,
+          tenderedAmount,
+          changeAmount,
+          remainingAmount,
+          totalProfit,
+          cashierName,
+          date: now,
+          createdAt: now,
+        });
+
+        // خصم المخزون — المنتج لا يُحذف عند الوصول لصفر (عشان الكود ميتكررش والتاريخ ميضيعش)
+        productSnaps.forEach((snap, i) => {
+          const available = Number(snap.data().quantity) || 0;
+          tx.update(productRefs[i], { quantity: available - invoiceItems[i].quantity });
+        });
+
+        if (walletRef) {
+          const walletCurrentAmount = Number(walletSnap.data()?.amount) || 0;
+          tx.update(walletRef, { amount: roundMoney(walletCurrentAmount + paidAmountValue) });
+          tx.set(doc(collection(db, 'operations')), {
+            commation: '0',
+            operationVal: String(paidAmountValue),
+            phone: trimmedWalletNumber,
+            receiver: '',
+            notes: `فاتورة رقم ${number}`,
+            shop,
+            type: 'استلام',
+            userName: cashierName || 'سيستم المحل',
+            createdAt: now,
+          });
+        }
+
+        // الآجل: الفاتورة بتتسجل كمبيعة عادية (عشان تظهر في التقارير والأرباح) + دين على العميل
+        // بالمتبقي + قيد سحب من الخزنة بالمتبقي (لأن المبلغ ده مدخلش الدرج). لما العميل يسدد من
+        // صفحة الديون بيتسجل إيداع، فالخزنة في الآخر = المحصّل فعلاً.
+        if (paymentMethod === 'ajal') {
+          const debtRef = doc(collection(db, 'abodDebts'));
+          tx.set(debtRef, {
+            shop,
+            type: 'creditor',
+            personName: debtPersonName,
+            phone: customerPhone.trim() || '',
+            amount: remainingAmount,
+            note: `آجل - فاتورة رقم ${number} (الإجمالي: ${total.toFixed(2)} - المدفوع: ${paidAmountValue.toFixed(2)})`,
+            saleId: saleRef.id,
+            invoiceNumber: number,
+            createdAt: Timestamp.fromDate(now),
+            updatedAt: Timestamp.fromDate(now),
+          });
+          tx.set(doc(collection(db, 'treasury')), {
+            shop,
+            type: 'withdrawal',
+            amount: remainingAmount,
+            description: `آجل فاتورة رقم ${number} - ${debtPersonName}`,
+            debtId: debtRef.id,
+            saleId: saleRef.id,
+            personName: debtPersonName,
+            source: 'debt',
+            date: Timestamp.fromDate(now),
+            createdAt: now,
+          });
+        }
+
+        return number;
+      });
+
+      // حفظ نسخة من بيانات الفاتورة في localStorage لاستخدامها في صفحة الطباعة
       if (typeof window !== 'undefined') {
         const printableInvoice = {
+          docType: 'sale',
           invoiceNumber,
-          customerName: invoiceData.customerName,
-          customerPhone: invoiceData.customerPhone,
-          paymentMethod: invoiceData.paymentMethod,
-          walletNumber: invoiceData.walletNumber,
+          date: now.toISOString(),
+          cashierName,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          paymentMethod,
+          walletNumber: paymentMethod === 'wallet' ? trimmedWalletNumber : '',
           items: invoiceItems,
-          subtotal,
+          grossSubtotal,
+          totalDiscount,
+          subtotal: total,
           total,
-          paidAmount: parsedPaidAmount,
+          paidAmount: paidAmountValue,
+          tenderedAmount,
+          changeAmount,
           remainingAmount,
-          totalProfit
         };
 
         localStorage.setItem('lastInvoice', JSON.stringify(printableInvoice));
@@ -678,7 +730,7 @@ export default function Cart({ onInvoiceSaved }) {
       setProfitRevealVisible(false);
       setProfitPwdModalOpen(false);
       setProfitPwdInput('');
-      
+
       // تحديث قائمة المنتجات
       await fetchProducts();
 
@@ -689,13 +741,21 @@ export default function Cart({ onInvoiceSaved }) {
 
       showNotification(
         paymentMethod === 'ajal'
-          ? `✅ تم تسجيل دين آجل بقيمة ${remainingAmount.toFixed(2)} جنيه (فاتورة رقم ${invoiceNumber})`
+          ? `✅ تم حفظ الفاتورة رقم ${invoiceNumber} وتسجيل دين آجل بقيمة ${remainingAmount.toFixed(2)} جنيه`
           : `✅ تم حفظ الفاتورة رقم ${invoiceNumber} بنجاح`,
         'success'
       );
     } catch (error) {
       console.error('Error saving invoice:', error);
-      showNotification('❌ حدث خطأ أثناء حفظ الفاتورة', 'error');
+      const msg = String(error?.message || '');
+      if (msg.startsWith('STOCK:')) {
+        showNotification(`❌ ${msg.slice(6)}`, 'error');
+        fetchProducts();
+      } else if (error?.code === 'unavailable' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        showNotification('❌ لا يوجد اتصال بالإنترنت — حفظ الفاتورة يحتاج اتصال لضمان رقم فاتورة ومخزون صحيح', 'error');
+      } else {
+        showNotification('❌ حدث خطأ أثناء حفظ الفاتورة', 'error');
+      }
     } finally {
       setIsSaving(false);
     }
@@ -804,9 +864,11 @@ export default function Cart({ onInvoiceSaved }) {
             type="text"
             list="productsList"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={handleSearchChange}
+            onKeyDown={handleSearchKeyDown}
             className={styles.searchInput}
-            placeholder="ابحث بكود أو اسم المنتج..."
+            placeholder="امسح الباركود أو اكتب الكود/الاسم/IMEI ثم Enter..."
+            autoComplete="off"
           />
         </div>
       </div>
@@ -877,7 +939,7 @@ export default function Cart({ onInvoiceSaved }) {
         <div className={styles.paymentMethodField}>
           <label className={styles.paymentMethodLabel}>طريقة الدفع</label>
           <div className={styles.paymentMethodValue}>
-            {paymentMethod === 'cash' ? 'كاش' : 'محفظة'}
+            {paymentMethod === 'cash' ? 'كاش' : paymentMethod === 'wallet' ? 'محفظة' : 'آجل'}
           </div>
           <div className={styles.paymentOptions}>
             <label className={styles.radioLabel}>
@@ -922,13 +984,13 @@ export default function Cart({ onInvoiceSaved }) {
         
         <div className={styles.paymentSummary}>
           <div className={styles.summaryRow}>
-            <span className={styles.summaryLabel}>الإجمالي الفرعي</span>
-            <span className={styles.summaryValue}>{formatNumber(calculateSubtotal())} ج.م</span>
+            <span className={styles.summaryLabel}>الإجمالي قبل الخصم</span>
+            <span className={styles.summaryValue}>{formatNumber(calculateGrossRetailSubtotal())} ج.م</span>
           </div>
-          
+
           {calculateTotalDiscount() > 0 && (
             <div className={styles.summaryRow}>
-              <span className={styles.summaryLabel}>الخصم ({Math.round((calculateTotalDiscount() / calculateSubtotal()) * 100)}%)</span>
+              <span className={styles.summaryLabel}>الخصم ({calculateGrossRetailSubtotal() > 0 ? Math.round((calculateTotalDiscount() / calculateGrossRetailSubtotal()) * 100) : 0}%)</span>
               <span className={styles.summaryValue}>-{formatNumber(calculateTotalDiscount())} ج.م</span>
             </div>
           )}
@@ -1063,8 +1125,8 @@ export default function Cart({ onInvoiceSaved }) {
               
               <div className={styles.modalSummary}>
                 <div className={styles.modalSummaryRow}>
-                  <span>الإجمالي:</span>
-                  <span>{formatNumber(calculateSubtotal())} ج.م</span>
+                  <span>الإجمالي قبل الخصم:</span>
+                  <span>{formatNumber(calculateGrossRetailSubtotal())} ج.م</span>
                 </div>
                 <div className={`${styles.modalSummaryRow} ${styles.modalSummaryRowProfit}`}>
                   <div className={styles.profitLabelGroup}>

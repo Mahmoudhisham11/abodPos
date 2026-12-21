@@ -3,12 +3,11 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { db } from '@/app/firebase';
 import { collection, getDocs, query, where } from 'firebase/firestore';
-import JsBarcode from 'jsbarcode';
+import { buildLabelsDocument, printBarcodeLabels } from '@/lib/barcodeLabels';
 import { HiOutlineBellAlert, HiOutlinePrinter, HiXMark } from 'react-icons/hi2';
 import styles from './styles.module.css';
 import Topbar from '@/components/Dashboard/Topbar';
 import Sidebar from '@/components/Dashboard/Sidebar';
-import BarcodePrintContent from '@/components/BarcodePrintContent';
 import ProductsListPrintContent from '@/components/ProductsListPrintContent';
 import ForbiddenAccess from '@/components/ForbiddenAccess';
 import useClientRole from '@/hooks/useClientRole';
@@ -24,8 +23,9 @@ export default function Products() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [printProduct, setPrintProduct] = useState(null);
+  const [labelCopies, setLabelCopies] = useState(1);
+  const [showOutOfStock, setShowOutOfStock] = useState(false);
   const [showLowStockModal, setShowLowStockModal] = useState(false);
-  const barcodeRef = useRef(null);
 
   const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
   const { isRoleReady } = useClientRole();
@@ -75,25 +75,34 @@ export default function Products() {
       filtered = filtered.filter(product => product.type === filterType);
     }
 
+    // المنتجات اللي كميتها صفر بقت بتفضل محفوظة (عشان الكود ميتكررش) — مخفية افتراضياً
+    if (!showOutOfStock) {
+      filtered = filtered.filter(product => (Number(product.quantity) || 0) > 0);
+    }
+
     // تصفية حسب البحث
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       filtered = filtered.filter(product => {
         const codeMatch = product.code?.toString().includes(searchQuery);
         const nameMatch = product.name?.toLowerCase().includes(query);
-        return codeMatch || nameMatch;
+        const barcodeMatch = product.barcode ? String(product.barcode).includes(searchQuery.trim()) : false;
+        const serialMatch = product.serial ? String(product.serial).includes(searchQuery.trim()) : false;
+        return codeMatch || nameMatch || barcodeMatch || serialMatch;
       });
     }
 
     setFilteredProducts(filtered);
-  }, [products, filterType, searchQuery]);
+  }, [products, filterType, searchQuery, showOutOfStock]);
 
   const lowStockProducts = useMemo(
     () =>
       products.filter((p) => {
         const q = Number(p.quantity);
         const qty = Number.isFinite(q) ? q : 0;
-        return qty <= LOW_STOCK_ALERT_QTY;
+        // جهاز بـ IMEI اتباع (كميته صفر) مش نقص مخزون — ده جهاز فريد خلص
+        const soldUniquePhone = p.type === 'phone' && p.serial && p.serial !== '0' && qty <= 0;
+        return qty <= LOW_STOCK_ALERT_QTY && !soldUniquePhone;
       }),
     [products]
   );
@@ -172,61 +181,20 @@ export default function Products() {
 
   // فتح نافذة طباعة الباركود
   const handlePrintBarcode = (product) => {
+    setLabelCopies(1);
     setPrintProduct(product);
   };
 
-  // طباعة الباركود
+  // طباعة الاستيكرات (iframe مستقل بمقاس الاستيكر، وعدد نسخ قابل للتحديد)
   const handlePrint = () => {
-    if (!printProduct || typeof window === 'undefined') return;
-
-    // إنشاء عنصر طباعة منفصل مباشرة في document.body
-    const printRoot = document.createElement('div');
-    printRoot.className = 'barcode-print-root';
-    document.body.appendChild(printRoot);
-
-    // Render المكون في العنصر المنفصل
-    const root = createRoot(printRoot);
-    root.render(
-      <BarcodePrintContent
-        product={printProduct}
-        formatNumber={formatNumber}
-      />
-    );
-
-    // انتظار render ثم توليد الباركود ثم الطباعة
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        // استدعاء window.print
-        window.print();
-
-        // Cleanup بعد الطباعة
-        setTimeout(() => {
-          try {
-            // Unmount الـ React root أولاً
-            if (root) {
-              root.unmount();
-            }
-
-            // التحقق من أن العنصر موجود في DOM قبل محاولة إزالته
-            if (printRoot && typeof window !== 'undefined' && document.body.contains(printRoot)) {
-              printRoot.remove();
-            }
-          } catch (error) {
-            console.error('Error cleaning up print root:', error);
-            // محاولة إزالة العنصر بطريقة بديلة فقط إذا كان موجوداً
-            if (printRoot && typeof window !== 'undefined' && document.body.contains(printRoot)) {
-              try {
-                printRoot.remove();
-              } catch (e) {
-                // العنصر تم إزالته بالفعل أو غير موجود
-                console.warn('Print root already removed or not found');
-              }
-            }
-          }
-        }, 100);
-      });
-    });
+    if (!printProduct) return;
+    printBarcodeLabels(printProduct, labelCopies);
   };
+
+  const labelPreviewHtml = useMemo(
+    () => (printProduct && typeof window !== 'undefined' ? buildLabelsDocument(printProduct, 1) : ''),
+    [printProduct]
+  );
 
   // إغلاق نافذة الطباعة
   const handleClosePrint = () => {
@@ -288,31 +256,6 @@ export default function Products() {
       });
     });
   };
-
-  // توليد الباركود للعرض في modal (ليس للطباعة)
-  useEffect(() => {
-    if (printProduct && barcodeRef.current) {
-      // مسح الباركود السابق
-      barcodeRef.current.innerHTML = '';
-
-      // استخدام requestAnimationFrame لضمان أن DOM جاهز
-      requestAnimationFrame(() => {
-        try {
-          JsBarcode(barcodeRef.current, printProduct.code.toString(), {
-            format: 'CODE128',
-            width: 1,
-            height: 30,
-            displayValue: false,
-            margin: 3,
-            textAlign: 'center',
-            textPosition: 'bottom'
-          });
-        } catch (error) {
-          console.error('Error generating barcode:', error);
-        }
-      });
-    }
-  }, [printProduct]);
 
   if (!isRoleReady) {
     return null;
@@ -421,6 +364,14 @@ export default function Products() {
                 onClick={() => setFilterType('accessory')}
               >
                 أكسسوارات
+              </button>
+              <button
+                type="button"
+                className={`${styles.toggleBtn} ${showOutOfStock ? styles.active : ''}`}
+                onClick={() => setShowOutOfStock((v) => !v)}
+                title="إظهار المنتجات اللي كميتها صفر (الأجهزة المباعة مثلاً)"
+              >
+                {showOutOfStock ? 'إخفاء النافد' : 'إظهار النافد'}
               </button>
             </div>
 
@@ -715,18 +666,32 @@ export default function Products() {
             </div>
 
             <div className={styles.barcodeContainer}>
-              <div className={styles.barcodeLabel}>
-                {printProduct.name || 'غير محدد'}
-              </div>
-
-              <div className={styles.barcodeCode}>
-                {printProduct.code?.toString() || '-'}
-              </div>
-
-              <svg ref={barcodeRef} className={styles.barcode}></svg>
-
-              <div className={styles.barcodePrice}>
-                {formatNumber(printProduct.sellPrice || 0)} ج.م
+              {/* معاينة مطابقة للطباعة بالظبط (38×25mm) */}
+              <iframe
+                title="معاينة الاستيكر"
+                srcDoc={labelPreviewHtml}
+                style={{ width: '38mm', height: '25mm', border: '1px dashed #999', background: '#fff', transform: 'scale(2)', transformOrigin: 'top center', margin: '0 auto 26mm', display: 'block' }}
+              />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <label htmlFor="labelCopies">عدد الاستيكرات:</label>
+                <input
+                  id="labelCopies"
+                  type="number"
+                  min="1"
+                  max="500"
+                  value={labelCopies}
+                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(500, parseInt(e.target.value, 10) || 1)))}
+                  style={{ width: 80, padding: 4 }}
+                />
+                {(Number(printProduct.quantity) || 0) > 1 && (
+                  <button
+                    type="button"
+                    className={styles.closeButton}
+                    onClick={() => setLabelCopies(Math.min(500, Number(printProduct.quantity) || 1))}
+                  >
+                    نسخة لكل قطعة ({printProduct.quantity})
+                  </button>
+                )}
               </div>
             </div>
           </div>

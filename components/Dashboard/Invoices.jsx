@@ -1,7 +1,10 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { db } from '@/app/firebase';
-import { collection, getDocs, query, where, updateDoc, doc, getDoc, deleteDoc, setDoc } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { toJsDate } from '@/lib/money';
+import { buildPrintableInvoice, openPrintPage, paymentMethodLabel } from '@/lib/printableInvoice';
+import { buildPrintableReturn, itemFinalUnitPrice, processItemReturn, returnableQuantity } from '@/lib/returns';
 import { HiOutlineSearch, HiOutlineEye } from 'react-icons/hi';
 import { HiOutlineReceiptPercent, HiOutlineArrowUturnLeft, HiOutlinePrinter } from 'react-icons/hi2';
 import styles from './Invoices.module.css';
@@ -24,75 +27,38 @@ export default function Invoices() {
 
   const shop = typeof window !== 'undefined' ? localStorage.getItem('shop') : '';
 
-  // جلب الفواتير من Firebase
-  const fetchInvoices = async () => {
+  // متابعة فواتير اليوم لحظياً (onSnapshot) بدل إعادة قراءة كل الفواتير كل 3 ثواني
+  useEffect(() => {
     if (!shop) {
-      console.log('No shop found in localStorage');
       setIsLoading(false);
-      return;
+      return undefined;
     }
 
-    try {
-      console.log('Fetching invoices for shop:', shop);
-      const q = query(
-        collection(db, 'sales'),
-        where('shop', '==', shop)
-      );
-      const snapshot = await getDocs(q);
-      console.log('Total documents found:', snapshot.docs.length);
-      
-      let invoicesList = snapshot.docs.map(doc => {
-        const data = doc.data();
-        console.log('Invoice data:', { id: doc.id, shop: data.shop, invoiceNumber: data.invoiceNumber });
-        return {
-          id: doc.id,
-          ...data
-        };
-      });
+    const q = query(collection(db, 'sales'), where('shop', '==', shop));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const invoicesList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        // ترتيب حسب التاريخ (الأحدث أولاً)
+        invoicesList.sort((a, b) => {
+          const dateA = toJsDate(a.date)?.getTime() ?? toJsDate(a.createdAt)?.getTime() ?? 0;
+          const dateB = toJsDate(b.date)?.getTime() ?? toJsDate(b.createdAt)?.getTime() ?? 0;
+          return dateB - dateA;
+        });
+        setInvoices(invoicesList);
+        // تحديث الفاتورة المفتوحة لو اتغيرت (مثلاً بعد مرتجع)
+        setSelectedInvoice((current) =>
+          current ? invoicesList.find((inv) => inv.id === current.id) || null : current
+        );
+        setIsLoading(false);
+      },
+      (error) => {
+        console.error('Error fetching invoices:', error);
+        setIsLoading(false);
+      }
+    );
 
-      // ترتيب حسب التاريخ (الأحدث أولاً) - يدوياً لتجنب مشاكل index
-      invoicesList.sort((a, b) => {
-        const dateA = a.date?.toDate ? a.date.toDate().getTime() : (a.date?.getTime ? a.date.getTime() : (a.createdAt?.toDate ? a.createdAt.toDate().getTime() : 0));
-        const dateB = b.date?.toDate ? b.date.toDate().getTime() : (b.date?.getTime ? b.date.getTime() : (b.createdAt?.toDate ? b.createdAt.toDate().getTime() : 0));
-        return dateB - dateA; // ترتيب تنازلي
-      });
-
-      console.log('Processed invoices list:', invoicesList.length);
-      setInvoices(invoicesList);
-      setFilteredInvoices(invoicesList);
-    } catch (error) {
-      console.error('Error fetching invoices:', error);
-      console.error('Error details:', error.message, error.code);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (shop) {
-      fetchInvoices();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shop]);
-
-  // إعادة جلب الفواتير كل 3 ثوانٍ للتحديث التلقائي
-  useEffect(() => {
-    if (!shop) return;
-
-    const interval = setInterval(() => {
-      fetchInvoices();
-    }, 3000);
-
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shop]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !shop) return;
-    const onShiftClosed = () => fetchInvoices();
-    window.addEventListener('shiftClosed', onShiftClosed);
-    return () => window.removeEventListener('shiftClosed', onShiftClosed);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => unsubscribe();
   }, [shop]);
 
   // البحث برقم الفاتورة
@@ -102,10 +68,12 @@ export default function Invoices() {
       return;
     }
 
-    const queryText = searchQuery.toLowerCase();
+    const queryText = searchQuery.trim().toLowerCase();
     const filtered = invoices.filter(invoice => {
       const invoiceNumber = invoice.invoiceNumber?.toString() || '';
-      return invoiceNumber.includes(searchQuery);
+      const customer = (invoice.customerName || '').toLowerCase();
+      const serialMatch = Array.isArray(invoice.items) && invoice.items.some((it) => it?.serial && String(it.serial).includes(queryText));
+      return invoiceNumber.includes(queryText) || customer.includes(queryText) || serialMatch;
     });
     setFilteredInvoices(filtered);
   }, [searchQuery, invoices]);
@@ -241,22 +209,8 @@ export default function Invoices() {
       return;
     }
 
-    const printableInvoice = {
-      invoiceNumber: selectedInvoice.invoiceNumber,
-      customerName: selectedInvoice.customerName ?? '',
-      customerPhone: selectedInvoice.customerPhone ?? '',
-      paymentMethod: selectedInvoice.paymentMethod ?? 'cash',
-      walletNumber: selectedInvoice.walletNumber ?? '',
-      items: selectedInvoice.items.map((item) => ({ ...item })),
-      subtotal: Number(selectedInvoice.subtotal) || 0,
-      total: Number(selectedInvoice.total) || 0,
-      totalProfit: Number(selectedInvoice.totalProfit) || 0,
-      discount: Number(selectedInvoice.discount) || 0
-    };
-
     try {
-      localStorage.setItem('lastInvoice', JSON.stringify(printableInvoice));
-      window.open('/resete', '_blank');
+      openPrintPage(buildPrintableInvoice(selectedInvoice), { newTab: true });
     } catch (err) {
       console.error('Reprint invoice:', err);
       showNotification('❌ تعذر تجهيز الفاتورة للطباعة', 'error');
@@ -264,8 +218,12 @@ export default function Invoices() {
   };
 
   // فتح modal المرتجع
-  const handleReturnItem = (item) => {
-    setReturnItem(item);
+  const handleReturnItem = (item, index) => {
+    if (returnableQuantity(item) < 1) {
+      showNotification('❌ تم إرجاع كل الكمية من هذا الصنف بالفعل', 'error');
+      return;
+    }
+    setReturnItem({ ...item, index });
     setReturnQuantity(1);
     setShowReturnModal(true);
   };
@@ -281,154 +239,44 @@ export default function Invoices() {
   const confirmReturn = () => {
     if (!returnItem || !selectedInvoice) return;
 
-    // التحقق من صحة الكمية
-    if (returnQuantity < 1 || returnQuantity > returnItem.quantity) {
+    const maxQty = returnableQuantity(returnItem);
+    if (returnQuantity < 1 || returnQuantity > maxQty) {
       showNotification('❌ الكمية المدخلة غير صحيحة', 'error');
       return;
     }
 
-    // popup تأكيد
-    const isFullReturn = returnQuantity === returnItem.quantity;
-    const confirmMsg = isFullReturn
-      ? `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم إرجاع المنتج للمخزن وحذفه من الفاتورة.`
-      : `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم إرجاع المنتج للمخزن وتقليل كمية المنتج في الفاتورة.`;
-    
+    const amount = itemFinalUnitPrice(returnItem) * returnQuantity;
+    const confirmMsg = `هل أنت متأكد من إرجاع ${returnQuantity} قطعة من "${returnItem.productName}"؟\nسيتم إرجاع ${formatNumber(amount)} ج.م للعميل وإرجاع القطعة للمخزن وطباعة إشعار مرتجع.`;
+
     showConfirm(confirmMsg, async () => {
       await processReturn();
     });
   };
 
-  // معالجة المرتجع الفعلية (بدون تسجيل مصروفات في expenses)
+  // معالجة المرتجع (Transaction واحدة: مخزون + تسجيل على الفاتورة + قيد المرتجع)
   const processReturn = async () => {
     if (!returnItem || !selectedInvoice) return;
 
     setIsProcessingReturn(true);
+    const cashierName = typeof window !== 'undefined' ? localStorage.getItem('userName') || '' : '';
 
     try {
-      // 1. تحديث كمية المنتج في المخزن
-      const productRef = doc(db, 'products', returnItem.productId);
-      const productDoc = await getDoc(productRef);
-      
-      if (productDoc.exists()) {
-        const currentQuantity = productDoc.data().quantity || 0;
-        const newQuantity = currentQuantity + returnQuantity;
-        
-        // إذا كانت الكمية الجديدة = 0 أو أقل، حذف المنتج
-        if (newQuantity <= 0) {
-          await deleteDoc(productRef);
-        } else {
-          await updateDoc(productRef, {
-            quantity: newQuantity
-          });
-        }
-      } else {
-        // المنتج غير موجود (تم حذفه): إعادة إنشائه بنفس معرف المستند الموجود في الفاتورة
-        const qty = parseInt(String(returnQuantity), 10) || 0;
-        const buyPrice = parseFloat(returnItem.buyPrice) || 0;
-        const sellPrice = parseFloat(returnItem.sellPrice ?? returnItem.unitPrice) || 0;
-        const codeRaw = returnItem.productCode;
-        let code = codeRaw;
-        if (codeRaw != null && codeRaw !== '') {
-          code = typeof codeRaw === 'number' ? codeRaw : parseInt(String(codeRaw), 10);
-          if (Number.isNaN(code)) code = codeRaw;
-        }
+      const result = await processItemReturn({
+        db,
+        shop,
+        sourceCollection: 'sales',
+        invoiceId: selectedInvoice.id,
+        itemIndex: returnItem.index,
+        quantity: returnQuantity,
+        cashierName,
+      });
 
-        const productData = {
-          name: returnItem.productName,
-          quantity: qty,
-          buyPrice,
-          sellPrice,
-          type: returnItem.type || 'accessory',
-          shop,
-          date: new Date(),
-        };
-        if (code != null && code !== '') {
-          productData.code = code;
-        }
-
-        if (returnItem.type === 'phone' || returnItem.battery !== undefined) {
-          productData.battery = returnItem.battery || '0';
-          productData.storage = returnItem.storage || '0';
-          productData.serial = returnItem.serial || '0';
-          productData.box = returnItem.box !== undefined ? returnItem.box : true;
-          productData.tax = returnItem.tax !== undefined ? returnItem.tax : false;
-          productData.type = 'phone';
-        }
-
-        await setDoc(doc(db, 'products', returnItem.productId), productData);
-      }
-
-      // 2. تحديث الفاتورة
-      const invoiceRef = doc(db, 'sales', selectedInvoice.id);
-      const invoiceDoc = await getDoc(invoiceRef);
-      const currentItems = invoiceDoc.data().items || [];
-      
-      let updatedItems;
-      if (returnQuantity === returnItem.quantity) {
-        // حذف المنتج من الفاتورة
-        updatedItems = currentItems.filter(item => item.productId !== returnItem.productId);
-      } else {
-        // تقليل الكمية
-        updatedItems = currentItems.map(item => {
-          if (item.productId === returnItem.productId) {
-            return {
-              ...item,
-              quantity: item.quantity - returnQuantity,
-              totalPrice: item.unitPrice * (item.quantity - returnQuantity)
-            };
-          }
-          return item;
-        });
-      }
-
-      // 3. التحقق من أن الفاتورة أصبحت فارغة
-      if (updatedItems.length === 0) {
-        // حذف الفاتورة نهائياً
-        await deleteDoc(invoiceRef);
-        
-        // إغلاق modal الفاتورة
-        setSelectedInvoice(null);
-        
-        // إعادة جلب قائمة الفواتير
-        await fetchInvoices();
-        
-        // إغلاق modal المرتجع
-        handleCloseReturnModal();
-        
-        showNotification(`✅ تم إرجاع ${returnQuantity} قطعة وحذف الفاتورة (لأنها أصبحت فارغة)`, 'success');
-      } else {
-        // إعادة حساب subtotal و total
-        const newSubtotal = updatedItems.reduce((sum, item) => sum + (item.totalPrice || 0), 0);
-        const discount = invoiceDoc.data().discount || 0;
-        const newTotal = Math.max(0, newSubtotal - discount);
-
-        await updateDoc(invoiceRef, {
-          items: updatedItems,
-          subtotal: newSubtotal,
-          total: newTotal
-        });
-
-        // إعادة جلب الفاتورة المحدثة
-        const updatedInvoiceDoc = await getDoc(invoiceRef);
-        if (updatedInvoiceDoc.exists()) {
-          setSelectedInvoice({
-            id: updatedInvoiceDoc.id,
-            ...updatedInvoiceDoc.data()
-          });
-        }
-
-        // إعادة جلب قائمة الفواتير
-        await fetchInvoices();
-
-        // إغلاق modal المرتجع
-        handleCloseReturnModal();
-        
-        showNotification(`✅ تم إرجاع ${returnQuantity} قطعة بنجاح`, 'success');
-      }
-      // لا توجد إضافة لأي قيود في مجموعة expenses هنا
+      handleCloseReturnModal();
+      showNotification(`✅ تم المرتجع رقم ${result.returnNumber} بقيمة ${formatNumber(result.amount)} ج.م`, 'success');
+      openPrintPage(buildPrintableReturn(result, cashierName), { newTab: true });
     } catch (error) {
       console.error('Error processing return:', error);
-      showNotification('❌ حدث خطأ أثناء معالجة المرتجع', 'error');
+      showNotification(`❌ ${error?.message || 'حدث خطأ أثناء معالجة المرتجع'}`, 'error');
     } finally {
       setIsProcessingReturn(false);
     }
@@ -455,7 +303,7 @@ export default function Invoices() {
           <HiOutlineSearch className={styles.searchIcon} />
           <input
             type="text"
-            placeholder="ابحث برقم الفاتورة"
+            placeholder="ابحث برقم الفاتورة أو العميل أو IMEI"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={styles.searchInput}
@@ -522,7 +370,7 @@ export default function Invoices() {
                   <div className={styles.infoItem}>
                     <span className={styles.infoLabel}>طريقة الدفع:</span>
                     <span className={styles.infoValue}>
-                      {selectedInvoice.paymentMethod === 'wallet' ? 'محفظة' : 'نقدي'}
+                      {paymentMethodLabel(selectedInvoice.paymentMethod)}
                     </span>
                   </div>
                   {selectedInvoice.paymentMethod === 'wallet' && selectedInvoice.walletNumber && (
@@ -550,16 +398,23 @@ export default function Invoices() {
                     {selectedInvoice.items && Array.isArray(selectedInvoice.items) && selectedInvoice.items.length > 0 ? (
                       selectedInvoice.items.map((item, index) => (
                         <div key={index} className={styles.tableRow}>
-                          <div className={styles.tableCell}>{item.productName || 'غير محدد'}</div>
-                          <div className={styles.tableCell}>{item.quantity || 0}</div>
+                          <div className={styles.tableCell}>
+                            {item.productName || 'غير محدد'}
+                            {item.serial && item.serial !== '0' ? <div style={{ fontSize: '0.8em', opacity: 0.75 }}>IMEI: {item.serial}</div> : null}
+                          </div>
+                          <div className={styles.tableCell}>
+                            {item.quantity || 0}
+                            {(item.returnedQuantity || 0) > 0 ? <div style={{ fontSize: '0.8em', color: 'var(--danger, #dc2626)' }}>مرتجع: {item.returnedQuantity}</div> : null}
+                          </div>
                           <div className={styles.tableCell}>{formatNumber(item.unitPrice || 0)} ج.م</div>
                           <div className={styles.tableCell}>{formatNumber((item.itemDiscount || 0) * (item.quantity || 0))} ج.م</div>
                           <div className={styles.tableCell}>{formatNumber(item.totalPrice || 0)} ج.م</div>
                           <div className={styles.tableCell}>
                             <button
                               className={styles.returnBtn}
-                              onClick={() => handleReturnItem(item)}
-                              title="مرتجع"
+                              onClick={() => handleReturnItem(item, index)}
+                              disabled={returnableQuantity(item) < 1}
+                              title={returnableQuantity(item) < 1 ? 'تم إرجاع الكمية بالكامل' : 'مرتجع'}
                             >
                               <HiOutlineArrowUturnLeft className={styles.returnIcon} />
                               <span>مرتجع</span>
@@ -590,6 +445,12 @@ export default function Invoices() {
                     <span className={styles.summaryLabel}>الإجمالي النهائي:</span>
                     <span className={styles.summaryValue}>{formatNumber(selectedInvoice.total || 0)} ج.م</span>
                   </div>
+                  {(selectedInvoice.returnedAmount || 0) > 0 && (
+                    <div className={styles.summaryItem}>
+                      <span className={styles.summaryLabel}>مرتجعات على الفاتورة:</span>
+                      <span className={styles.summaryValue}>-{formatNumber(selectedInvoice.returnedAmount)} ج.م</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -637,8 +498,12 @@ export default function Invoices() {
                   <span className={styles.returnInfoValue}>{returnItem.productCode || '-'}</span>
                 </div>
                 <div className={styles.returnInfoRow}>
-                  <span className={styles.returnInfoLabel}>الكمية الحالية:</span>
-                  <span className={styles.returnInfoValue}>{returnItem.quantity || 0} قطعة</span>
+                  <span className={styles.returnInfoLabel}>المتاح للإرجاع:</span>
+                  <span className={styles.returnInfoValue}>{returnableQuantity(returnItem)} قطعة</span>
+                </div>
+                <div className={styles.returnInfoRow}>
+                  <span className={styles.returnInfoLabel}>سعر القطعة بعد الخصم:</span>
+                  <span className={styles.returnInfoValue}>{formatNumber(itemFinalUnitPrice(returnItem))} ج.م</span>
                 </div>
               </div>
 
@@ -649,22 +514,22 @@ export default function Invoices() {
                 <input
                   type="number"
                   min="1"
-                  max={returnItem.quantity || 1}
+                  max={returnableQuantity(returnItem) || 1}
                   value={returnQuantity}
                   onChange={(e) => {
                     const value = parseInt(e.target.value) || 1;
-                    const maxQuantity = returnItem.quantity || 1;
+                    const maxQuantity = returnableQuantity(returnItem) || 1;
                     setReturnQuantity(Math.min(Math.max(1, value), maxQuantity));
                   }}
                   className={styles.returnQuantityInput}
                 />
                 <span className={styles.returnQuantityHint}>
-                  (الحد الأقصى: {returnItem.quantity || 0} قطعة)
+                  (الحد الأقصى: {returnableQuantity(returnItem)} قطعة)
                 </span>
               </div>
 
               <div className={styles.returnWarning}>
-                <p>⚠️ سيتم إرجاع المنتج للمخزن وحذفه من الفاتورة</p>
+                <p>⚠️ سيتم إرجاع القطعة للمخزن وتسجيل إشعار مرتجع على الفاتورة (الفاتورة الأصلية لا تُحذف)</p>
               </div>
             </div>
 

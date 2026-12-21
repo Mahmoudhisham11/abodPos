@@ -3,6 +3,8 @@ import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { db } from '@/app/firebase';
 import { collection, addDoc, getDocs, query, where, deleteDoc, updateDoc, doc } from 'firebase/firestore';
+import { peekNextProductCode, reserveProductCodes } from '@/lib/shopCounters';
+import { roundMoney } from '@/lib/money';
 import { HiOutlinePencil, HiOutlineTrash } from 'react-icons/hi2';
 import styles from './styles.module.css';
 import Topbar from '@/components/Dashboard/Topbar';
@@ -51,6 +53,8 @@ function AddProductContent() {
   const [phoneQuantity, setPhoneQuantity] = useState(1);
   const [phoneBuyPrice, setPhoneBuyPrice] = useState('');
   const [phoneSellPrice, setPhoneSellPrice] = useState('');
+  const [warrantyMonths, setWarrantyMonths] = useState('');
+  const [barcode, setBarcode] = useState('');
   
   // Accessory fields
   const [accessoryName, setAccessoryName] = useState('');
@@ -70,41 +74,23 @@ function AddProductContent() {
     }
   }, []);
 
-  // حساب الكود التسلسلي
+  // الكود التالي (للعرض) من العداد الثابت للفرع — الحجز الفعلي بيتم وقت الحفظ داخل Transaction
   useEffect(() => {
-    const calculateNextCode = async () => {
-      if (!shop) return;
-      
+    if (!shop) return;
+    let cancelled = false;
+    (async () => {
       try {
-        // استخدام where فقط بدون orderBy لتجنب مشكلة الـ index
-        const q = query(collection(db, 'products'), where('shop', '==', shop));
-        const snapshot = await getDocs(q);
-        
-        if (snapshot.empty) {
-          setNextCode(1000);
-        } else {
-          // استخراج جميع الأكواد وترتيبها يدوياً
-          const codes = snapshot.docs
-            .map(doc => doc.data().code)
-            .filter(code => code != null)
-            .map(code => typeof code === 'string' ? parseInt(code) : code);
-          
-          if (codes.length === 0) {
-            setNextCode(1000);
-          } else {
-            const maxCode = Math.max(...codes);
-            setNextCode(maxCode + 1);
-          }
-        }
+        const next = await peekNextProductCode(db, shop);
+        if (!cancelled) setNextCode(next);
       } catch (error) {
         console.error('Error calculating next code:', error);
-        setNextCode(1000);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
+    })();
+    return () => {
+      cancelled = true;
     };
-
-    calculateNextCode();
   }, [shop]);
 
   // جلب المنتجات من Firebase
@@ -202,6 +188,57 @@ function AddProductContent() {
     setNotification({ show: false, message: '', type: 'success' });
   };
 
+  const currentUserName = () =>
+    (typeof window !== 'undefined' ? localStorage.getItem('userName') : '') || '';
+
+  /** IMEI/سيريال: واحد في كل سطر (أو مفصولين بفاصلة) */
+  const parseSerials = (text) =>
+    String(text || '')
+      .split(/[\n,،]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '0');
+
+  /**
+   * يمنع تكرار الـ IMEI: داخل نفس الإدخال، أو مع جهاز موجود في المخزن (كميته > 0)،
+   * أو مع سطور فاتورة الشراء الحالية.
+   */
+  const validateSerials = (serials, { excludeProductId = null, otherLines = [] } = {}) => {
+    const seen = new Set();
+    for (const s of serials) {
+      if (seen.has(s)) return `❌ الـ IMEI ${s} مكرر في نفس الإدخال`;
+      seen.add(s);
+      const existing = products.find(
+        (p) => p.id !== excludeProductId && String(p.serial || '').trim() === s && (Number(p.quantity) || 0) > 0
+      );
+      if (existing) return `❌ الـ IMEI ${s} موجود بالفعل في المخزن (كود ${existing.code} - ${existing.name})`;
+      if (otherLines.some((line) => (line.serials || []).includes(s))) {
+        return `❌ الـ IMEI ${s} موجود في سطر آخر في نفس الفاتورة`;
+      }
+    }
+    return null;
+  };
+
+  /** باركود المصنع لازم يكون فريد عشان السكان ميجيبش منتجين */
+  const validateBarcode = (value, excludeProductId = null) => {
+    const b = String(value || '').trim();
+    if (!b) return null;
+    if (!/^[0-9A-Za-z\-]{4,32}$/.test(b)) return '❌ باركود المصنع غير صالح (أرقام/حروف إنجليزي فقط)';
+    const existing = products.find(
+      (p) => p.id !== excludeProductId && (String(p.barcode || '').trim() === b || String(p.code ?? '') === b)
+    );
+    if (existing) return `❌ الباركود ${b} مستخدم بالفعل للمنتج كود ${existing.code} - ${existing.name}`;
+    return null;
+  };
+
+  const refreshNextCode = async () => {
+    if (!shop) return;
+    try {
+      setNextCode(await peekNextProductCode(db, shop));
+    } catch (error) {
+      console.error('Error calculating next code:', error);
+    }
+  };
+
   // البحث في المنتجات
   const handleSearch = (query) => {
     setSearchQuery(query);
@@ -214,7 +251,9 @@ function AddProductContent() {
     const filtered = products.filter(product => {
       const codeMatch = product.code?.toString().includes(query);
       const nameMatch = product.name?.toLowerCase().includes(query.toLowerCase());
-      return codeMatch || nameMatch;
+      const barcodeMatch = product.barcode ? String(product.barcode).includes(query) : false;
+      const serialMatch = product.serial ? String(product.serial).includes(query) : false;
+      return codeMatch || nameMatch || barcodeMatch || serialMatch;
     });
     
     setFilteredProducts(filtered);
@@ -248,14 +287,16 @@ function AddProductContent() {
       setPhoneName(product.name || '');
       setBattery(product.battery || '');
       setStorage(product.storage || '');
-      setSerial(product.serial || '');
+      setSerial(product.serial && product.serial !== '0' ? product.serial : '');
       setHasBox(product.box !== undefined ? product.box : true);
       setHasTax(product.tax !== undefined ? product.tax : false);
-      setPhoneQuantity(product.quantity || 1);
+      setPhoneQuantity(product.quantity ?? 1);
+      setWarrantyMonths(product.warrantyMonths ? String(product.warrantyMonths) : '');
       setPhoneBuyPrice(product.buyPrice?.toString() || '');
       setPhoneSellPrice(product.sellPrice?.toString() || '');
     } else {
       setAccessoryName(product.name || '');
+      setBarcode(product.barcode || '');
       setAccessoryQuantity(product.quantity?.toString() || '');
       setAccessoryBuyPrice(product.buyPrice?.toString() || '');
       setAccessorySellPrice(product.sellPrice?.toString() || '');
@@ -279,6 +320,8 @@ function AddProductContent() {
     setPhoneQuantity(1);
     setPhoneBuyPrice('');
     setPhoneSellPrice('');
+    setWarrantyMonths('');
+    setBarcode('');
     setAccessoryName('');
     setAccessoryQuantity('');
     setAccessoryBuyPrice('');
@@ -308,27 +351,49 @@ function AddProductContent() {
       }
     }
 
-    const baseItem =
-      productType === 'phone'
-        ? {
-            type: 'phone',
-            name: phoneName,
-            battery: battery || '0',
-            storage: storage || '0',
-            serial: serial || '0',
-            box: hasBox,
-            tax: hasTax,
-            quantity: parseInt(phoneQuantity) || 1,
-            buyPrice: parseFloat(phoneBuyPrice) || 0,
-            sellPrice: parseFloat(phoneSellPrice) || 0,
-          }
-        : {
-            type: 'accessory',
-            name: accessoryName,
-            quantity: parseInt(accessoryQuantity) || 0,
-            buyPrice: parseFloat(accessoryBuyPrice) || 0,
-            sellPrice: parseFloat(accessorySellPrice) || 0,
-          };
+    const otherLines = invoiceItems.filter((_, i) => i !== editingInvoiceItemIndex);
+    let baseItem;
+    if (productType === 'phone') {
+      const serials = parseSerials(serial);
+      const serialError = validateSerials(serials, { otherLines });
+      if (serialError) {
+        showNotification(serialError, 'error');
+        return;
+      }
+      baseItem = {
+        type: 'phone',
+        name: phoneName.trim(),
+        battery: battery || '',
+        storage: storage || '',
+        serial: serials.join('\n'),
+        serials,
+        box: hasBox,
+        tax: hasTax,
+        warrantyMonths: parseInt(warrantyMonths, 10) || 0,
+        // كل IMEI = جهاز، فالكمية = عدد الـ IMEIs لو مكتوبة
+        quantity: serials.length > 0 ? serials.length : parseInt(phoneQuantity) || 1,
+        buyPrice: roundMoney(parseFloat(phoneBuyPrice) || 0),
+        sellPrice: roundMoney(parseFloat(phoneSellPrice) || 0),
+      };
+    } else {
+      const barcodeError = validateBarcode(barcode);
+      if (barcodeError) {
+        showNotification(barcodeError, 'error');
+        return;
+      }
+      if (barcode.trim() && otherLines.some((l) => l.barcode && l.barcode === barcode.trim())) {
+        showNotification('❌ نفس الباركود موجود في سطر آخر', 'error');
+        return;
+      }
+      baseItem = {
+        type: 'accessory',
+        name: accessoryName.trim(),
+        barcode: barcode.trim(),
+        quantity: parseInt(accessoryQuantity) || 0,
+        buyPrice: roundMoney(parseFloat(accessoryBuyPrice) || 0),
+        sellPrice: roundMoney(parseFloat(accessorySellPrice) || 0),
+      };
+    }
 
     if (editingInvoiceItemIndex !== null) {
       const updated = [...invoiceItems];
@@ -351,6 +416,8 @@ function AddProductContent() {
     setPhoneQuantity(1);
     setPhoneBuyPrice('');
     setPhoneSellPrice('');
+    setWarrantyMonths('');
+    setBarcode('');
     setAccessoryName('');
     setAccessoryQuantity('');
     setAccessoryBuyPrice('');
@@ -366,14 +433,16 @@ function AddProductContent() {
       setPhoneName(item.name || '');
       setBattery(item.battery || '');
       setStorage(item.storage || '');
-      setSerial(item.serial || '');
+      setSerial(Array.isArray(item.serials) ? item.serials.join('\n') : item.serial || '');
       setHasBox(item.box !== undefined ? item.box : true);
       setHasTax(item.tax !== undefined ? item.tax : false);
       setPhoneQuantity(item.quantity || 1);
+      setWarrantyMonths(item.warrantyMonths ? String(item.warrantyMonths) : '');
       setPhoneBuyPrice(item.buyPrice?.toString() || '');
       setPhoneSellPrice(item.sellPrice?.toString() || '');
     } else {
       setAccessoryName(item.name || '');
+      setBarcode(item.barcode || '');
       setAccessoryQuantity(item.quantity?.toString() || '');
       setAccessoryBuyPrice(item.buyPrice?.toString() || '');
       setAccessorySellPrice(item.sellPrice?.toString() || '');
@@ -398,6 +467,7 @@ function AddProductContent() {
 
   const handleInvoiceSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     setIsSaving(true);
 
     if (!shop) {
@@ -479,43 +549,54 @@ function AddProductContent() {
       }
 
       // حفظ المنتجات في products وربطها بالفاتورة
-      let currentCode = nextCode;
-      const productPromises = invoiceItems.map(async (item) => {
-        const productData =
-          item.type === 'phone'
-            ? {
-                name: item.name,
-                battery: item.battery || '0',
-                storage: item.storage || '0',
-                serial: item.serial || '0',
-                box: item.box,
-                tax: item.tax,
-                quantity: item.quantity,
-                buyPrice: item.buyPrice,
-                sellPrice: item.sellPrice,
-                type: 'phone',
-                shop,
-                code: currentCode++,
-                date: new Date(),
-                invoiceId: invoiceRef.id,
-              }
-            : {
-                name: item.name,
-                quantity: item.quantity,
-                buyPrice: item.buyPrice,
-                sellPrice: item.sellPrice,
-                type: 'accessory',
-                shop,
-                code: currentCode++,
-                date: new Date(),
-                invoiceId: invoiceRef.id,
-              };
+      // الموبايل اللي ليه IMEIs بيتقسم لجهاز مستقل لكل IMEI (كمية 1 وكود خاص)
+      const productDocs = [];
+      for (const item of invoiceItems) {
+        if (item.type === 'phone') {
+          const serials = Array.isArray(item.serials) ? item.serials : parseSerials(item.serial);
+          const units = serials.length > 0 ? serials : [''];
+          for (const s of units) {
+            productDocs.push({
+              name: item.name,
+              battery: item.battery || '',
+              storage: item.storage || '',
+              serial: s,
+              box: item.box,
+              tax: item.tax,
+              warrantyMonths: Number(item.warrantyMonths) || 0,
+              quantity: serials.length > 0 ? 1 : item.quantity,
+              buyPrice: item.buyPrice,
+              sellPrice: item.sellPrice,
+              type: 'phone',
+            });
+          }
+        } else {
+          productDocs.push({
+            name: item.name,
+            quantity: item.quantity,
+            buyPrice: item.buyPrice,
+            sellPrice: item.sellPrice,
+            barcode: item.barcode || '',
+            type: 'accessory',
+          });
+        }
+      }
 
-        await addDoc(collection(db, 'products'), productData);
-      });
-
-      await Promise.all(productPromises);
-      setNextCode(currentCode);
+      const firstCode = await reserveProductCodes(db, shop, productDocs.length);
+      const now = new Date();
+      await Promise.all(
+        productDocs.map((p, i) =>
+          addDoc(collection(db, 'products'), {
+            ...p,
+            shop,
+            code: firstCode + i,
+            date: now,
+            invoiceId: invoiceRef.id,
+            createdBy: currentUserName(),
+          })
+        )
+      );
+      refreshNextCode();
 
       showNotification('✅ تم حفظ الفاتورة وإضافة المنتجات بنجاح', 'success');
 
@@ -532,6 +613,7 @@ function AddProductContent() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     setIsSaving(true);
 
     if (!shop) {
@@ -549,86 +631,114 @@ function AddProductContent() {
           return;
         }
 
-        const productData = {
-          name: phoneName,
-          battery: battery || '0',
-          storage: storage || '0',
-          serial: serial || '0',
+        const serials = parseSerials(serial);
+        const serialError = validateSerials(serials, { excludeProductId: editingProduct?.id });
+        if (serialError) {
+          showNotification(serialError, 'error');
+          setIsSaving(false);
+          return;
+        }
+
+        const baseData = {
+          name: phoneName.trim(),
+          battery: battery || '',
+          storage: storage || '',
           box: hasBox,
           tax: hasTax,
-          quantity: parseInt(phoneQuantity) || 1,
-          buyPrice: parseFloat(phoneBuyPrice),
-          sellPrice: parseFloat(phoneSellPrice),
+          buyPrice: roundMoney(parseFloat(phoneBuyPrice)),
+          sellPrice: roundMoney(parseFloat(phoneSellPrice)),
+          warrantyMonths: parseInt(warrantyMonths, 10) || 0,
           type: 'phone',
           shop: shop
         };
 
         if (editingProduct) {
-          // تحديث منتج موجود - نحتفظ بالتاريخ الأصلي
-          productData.date = editingProduct.date;
-          
-          // إذا كانت الكمية = 0 أو أقل، حذف المنتج
-          if (productData.quantity <= 0) {
-            await deleteDoc(doc(db, 'products', editingProduct.id));
-            showNotification('✅ تم حذف المنتج (الكمية = 0)', 'success');
-          } else {
-            await updateDoc(doc(db, 'products', editingProduct.id), productData);
-            showNotification('✅ تم تحديث المنتج بنجاح', 'success');
+          if (serials.length > 1) {
+            showNotification('عند التعديل اكتب IMEI واحد فقط لهذا الجهاز', 'error');
+            setIsSaving(false);
+            return;
           }
+          const productData = {
+            ...baseData,
+            serial: serials[0] || '',
+            quantity: Math.max(0, parseInt(phoneQuantity, 10) || 0),
+            // تحديث منتج موجود - نحتفظ بالتاريخ الأصلي
+            date: editingProduct.date || new Date(),
+            updatedBy: currentUserName(),
+          };
+          // الكمية صفر لا تحذف المنتج (يفضل بكوده عشان الكود ميتكررش وتنبيه النواقص يشتغل)
+          await updateDoc(doc(db, 'products', editingProduct.id), productData);
+          showNotification('✅ تم تحديث المنتج بنجاح', 'success');
         } else {
-          // إضافة منتج جديد - إضافة التاريخ والوقت الحالي
-          productData.code = nextCode;
-          productData.date = new Date(); // التاريخ والوقت الحالي
-          await addDoc(collection(db, 'products'), productData);
-          showNotification('✅ تم إضافة المنتج بنجاح', 'success');
-          setNextCode(nextCode + 1);
+          // كل IMEI = جهاز مستقل بكود وباركود خاص بيه. بدون IMEI = سطر واحد بالكمية المكتوبة.
+          const units = serials.length > 0 ? serials : [''];
+          const quantityEach = serials.length > 0 ? 1 : Math.max(1, parseInt(phoneQuantity, 10) || 1);
+          const firstCode = await reserveProductCodes(db, shop, units.length);
+          const now = new Date();
+          await Promise.all(
+            units.map((s, i) =>
+              addDoc(collection(db, 'products'), {
+                ...baseData,
+                serial: s,
+                quantity: quantityEach,
+                code: firstCode + i,
+                date: now,
+                createdBy: currentUserName(),
+              })
+            )
+          );
+          showNotification(
+            units.length > 1
+              ? `✅ تم إضافة ${units.length} جهاز (الأكواد ${firstCode} إلى ${firstCode + units.length - 1})`
+              : `✅ تم إضافة المنتج بنجاح (كود ${firstCode})`,
+            'success'
+          );
         }
-        
-        // إعادة تعيين الحقول
-        resetForm();
-        fetchProducts(); // تحديث قائمة المنتجات
       } else {
         // التحقق من بيانات الأكسسوار
-        if (!accessoryName || !accessoryQuantity || !accessoryBuyPrice || !accessorySellPrice) {
+        if (!accessoryName || accessoryQuantity === '' || !accessoryBuyPrice || !accessorySellPrice) {
           showNotification('يرجى ملء جميع الحقول المطلوبة', 'error');
           setIsSaving(false);
           return;
         }
 
+        const barcodeError = validateBarcode(barcode, editingProduct?.id);
+        if (barcodeError) {
+          showNotification(barcodeError, 'error');
+          setIsSaving(false);
+          return;
+        }
+
         const productData = {
-          name: accessoryName,
-          quantity: parseInt(accessoryQuantity) || 0,
-          buyPrice: parseFloat(accessoryBuyPrice),
-          sellPrice: parseFloat(accessorySellPrice),
+          name: accessoryName.trim(),
+          quantity: Math.max(0, parseInt(accessoryQuantity, 10) || 0),
+          buyPrice: roundMoney(parseFloat(accessoryBuyPrice)),
+          sellPrice: roundMoney(parseFloat(accessorySellPrice)),
+          barcode: barcode.trim(),
           type: 'accessory',
           shop: shop
         };
 
         if (editingProduct) {
-          // تحديث منتج موجود - نحتفظ بالتاريخ الأصلي
-          productData.date = editingProduct.date;
-          
-          // إذا كانت الكمية = 0 أو أقل، حذف المنتج
-          if (productData.quantity <= 0) {
-            await deleteDoc(doc(db, 'products', editingProduct.id));
-            showNotification('✅ تم حذف المنتج (الكمية = 0)', 'success');
-          } else {
-            await updateDoc(doc(db, 'products', editingProduct.id), productData);
-            showNotification('✅ تم تحديث المنتج بنجاح', 'success');
-          }
+          productData.date = editingProduct.date || new Date();
+          productData.updatedBy = currentUserName();
+          // الكمية صفر لا تحذف المنتج
+          await updateDoc(doc(db, 'products', editingProduct.id), productData);
+          showNotification('✅ تم تحديث المنتج بنجاح', 'success');
         } else {
-          // إضافة منتج جديد - إضافة التاريخ والوقت الحالي
-          productData.code = nextCode;
-          productData.date = new Date(); // التاريخ والوقت الحالي
+          const code = await reserveProductCodes(db, shop, 1);
+          productData.code = code;
+          productData.date = new Date();
+          productData.createdBy = currentUserName();
           await addDoc(collection(db, 'products'), productData);
-          showNotification('✅ تم إضافة المنتج بنجاح', 'success');
-          setNextCode(nextCode + 1);
+          showNotification(`✅ تم إضافة المنتج بنجاح (كود ${code})`, 'success');
         }
-        
-        // إعادة تعيين الحقول
-        resetForm();
-        fetchProducts(); // تحديث قائمة المنتجات
       }
+
+      // إعادة تعيين الحقول
+      resetForm();
+      fetchProducts(); // تحديث قائمة المنتجات
+      refreshNextCode();
     } catch (error) {
       console.error('Error adding product:', error);
       showNotification('❌ حدث خطأ أثناء إضافة المنتج', 'error');
@@ -765,13 +875,31 @@ function AddProductContent() {
                     </div>
 
                     <div className={styles.fieldGroup}>
-                      <label className={styles.label}>السريال</label>
-                      <input
-                        type="text"
+                      <label className={styles.label}>
+                        {editingProduct ? 'IMEI / السيريال' : 'IMEI / السيريال (كل جهاز في سطر)'}
+                      </label>
+                      <textarea
                         value={serial}
                         onChange={(e) => setSerial(e.target.value)}
                         className={styles.input}
-                        placeholder="أدخل السريال"
+                        placeholder={editingProduct ? 'IMEI الجهاز' : 'امسح IMEI كل جهاز في سطر منفصل'}
+                        rows={editingProduct ? 1 : 3}
+                        style={{ resize: 'vertical', fontFamily: 'monospace' }}
+                      />
+                      {!editingProduct && parseSerials(serial).length > 0 && (
+                        <small>عدد الأجهزة: {parseSerials(serial).length} — هيتعمل منتج وكود مستقل لكل IMEI والكمية هتتحسب تلقائياً</small>
+                      )}
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label className={styles.label}>الضمان (بالشهور)</label>
+                      <input
+                        type="number"
+                        value={warrantyMonths}
+                        onChange={(e) => setWarrantyMonths(e.target.value)}
+                        className={styles.input}
+                        min="0"
+                        placeholder="0 = بدون ضمان"
                       />
                     </div>
 
@@ -822,7 +950,7 @@ function AddProductContent() {
                         value={phoneQuantity}
                         onChange={(e) => setPhoneQuantity(e.target.value)}
                         className={styles.input}
-                        min="1"
+                        min={editingProduct ? "0" : "1"}
                         placeholder="1"
                       />
                     </div>
@@ -864,6 +992,19 @@ function AddProductContent() {
                         className={styles.input}
                         placeholder="أدخل اسم المنتج"
                         required
+                      />
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label className={styles.label}>باركود المصنع (اختياري)</label>
+                      <input
+                        type="text"
+                        value={barcode}
+                        onChange={(e) => setBarcode(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                        className={styles.input}
+                        placeholder="امسح باركود العلبة (EAN) لو موجود"
+                        autoComplete="off"
                       />
                     </div>
 
@@ -1020,13 +1161,31 @@ function AddProductContent() {
                     </div>
 
                     <div className={styles.fieldGroup}>
-                      <label className={styles.label}>السريال</label>
-                      <input
-                        type="text"
+                      <label className={styles.label}>
+                        {editingProduct ? 'IMEI / السيريال' : 'IMEI / السيريال (كل جهاز في سطر)'}
+                      </label>
+                      <textarea
                         value={serial}
                         onChange={(e) => setSerial(e.target.value)}
                         className={styles.input}
-                        placeholder="أدخل السريال"
+                        placeholder={editingProduct ? 'IMEI الجهاز' : 'امسح IMEI كل جهاز في سطر منفصل'}
+                        rows={editingProduct ? 1 : 3}
+                        style={{ resize: 'vertical', fontFamily: 'monospace' }}
+                      />
+                      {!editingProduct && parseSerials(serial).length > 0 && (
+                        <small>عدد الأجهزة: {parseSerials(serial).length} — هيتعمل منتج وكود مستقل لكل IMEI والكمية هتتحسب تلقائياً</small>
+                      )}
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label className={styles.label}>الضمان (بالشهور)</label>
+                      <input
+                        type="number"
+                        value={warrantyMonths}
+                        onChange={(e) => setWarrantyMonths(e.target.value)}
+                        className={styles.input}
+                        min="0"
+                        placeholder="0 = بدون ضمان"
                       />
                     </div>
 
@@ -1116,6 +1275,19 @@ function AddProductContent() {
                         onChange={(e) => setAccessoryName(e.target.value)}
                         className={styles.input}
                         placeholder="أدخل اسم المنتج"
+                      />
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label className={styles.label}>باركود المصنع (اختياري)</label>
+                      <input
+                        type="text"
+                        value={barcode}
+                        onChange={(e) => setBarcode(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                        className={styles.input}
+                        placeholder="امسح باركود العلبة (EAN) لو موجود"
+                        autoComplete="off"
                       />
                     </div>
 

@@ -156,11 +156,6 @@ tfoot {
     margin: 0;
   }
 
-  @page barcodeLabel {
-    size: 38mm 25mm;
-    margin: 0;
-  }
-  
   /* إعادة تعيين html و body بالكامل */
   html {
     width: 80mm !important;
@@ -185,20 +180,8 @@ tfoot {
     right: auto !important;
   }
 
-  html:has(.barcode-print-root),
-  body:has(.barcode-print-root) {
-    width: 38mm !important;
-    max-width: 38mm !important;
-    min-width: 38mm !important;
-    margin: 0 auto !important;
-    padding: 0 !important;
-    background: #ffffff !important;
-    print-color-adjust: exact !important;
-    -webkit-print-color-adjust: exact !important;
-  }
-
   /* إخفاء جميع العناصر ما عدا الفاتورة والباركود وقائمة المنتجات */
-  body > *:not(.invoice-print-root):not(.barcode-print-root):not(.products-list-print-root) {
+  body > *:not(.invoice-print-root):not(.products-list-print-root) {
     display: none !important;
   }
 
@@ -313,108 +296,4 @@ tfoot {
     margin: 2px 0 !important;
   }
 
-  /* عرض الباركود عند الطباعة */
-  .barcode-print-root {
-    display: block !important;
-    width: 38mm !important;
-    max-width: 38mm !important;
-    min-width: 38mm !important;
-    height: 25mm !important;
-    min-height: 25mm !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    position: relative !important;
-    left: auto !important;
-    right: auto !important;
-    background: #ffffff !important;
-    box-sizing: border-box !important;
-    overflow: hidden !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-    page: barcodeLabel;
-  }
-
-  /* محتوى الباركود */
-  .barcode-print-content {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    justify-content: flex-start !important;
-    gap: 0.35mm !important;
-    padding: 0.8mm 0.9mm 0.6mm !important;
-    background: #ffffff !important;
-    width: 38mm !important;
-    max-width: 38mm !important;
-    min-width: 38mm !important;
-    height: 25mm !important;
-    min-height: 25mm !important;
-    box-sizing: border-box !important;
-    overflow: hidden !important;
-  }
-
-  /* اسم المنتج - كبير وواضح */
-  .barcode-label {
-    font-size: 8px !important;
-    font-weight: 700 !important;
-    color: #000000 !important;
-    text-align: center !important;
-    margin: 0 !important;
-    line-height: 1.05 !important;
-    width: 100% !important;
-    white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    letter-spacing: 0.1px !important;
-    border-bottom: 0.5mm solid #000000 !important;
-    padding-bottom: 0.3mm !important;
-  }
-
-  .barcode-footer {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    gap: 1mm !important;
-    width: 100% !important;
-    border-top: 0.5mm solid #000000 !important;
-    padding-top: 0.35mm !important;
-  }
-
-  .barcode-code {
-    font-size: 7px !important;
-    font-weight: 700 !important;
-    color: #000000 !important;
-    text-align: left !important;
-    margin: 0 !important;
-    font-family: 'Courier New', monospace !important;
-    letter-spacing: 0.25px !important;
-    line-height: 1 !important;
-    white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    flex: 1 1 58% !important;
-  }
-
-  .barcode {
-    display: block !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    height: 16.1mm !important;
-    margin: 0 !important;
-    shape-rendering: crispEdges !important;
-    image-rendering: pixelated !important;
-  }
-
-  .barcode-price {
-    font-size: 9px !important;
-    font-weight: 800 !important;
-    color: #000000 !important;
-    text-align: right !important;
-    margin: 0 !important;
-    font-family: 'Arial', sans-serif !important;
-    direction: ltr !important;
-    letter-spacing: 0 !important;
-    line-height: 1 !important;
-    white-space: nowrap !important;
-    flex: 0 0 auto !important;
-  }
 }
