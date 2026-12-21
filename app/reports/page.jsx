@@ -56,6 +56,7 @@ function formatIsoDate(d) {
 
 export default function Reports() {
   const [homeShop, setHomeShop] = useState('');
+  const [availableShops, setAvailableShops] = useState([]);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -92,6 +93,24 @@ export default function Reports() {
 
   useEffect(() => {
     setHomeShop(localStorage.getItem('shop') || '');
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const snapshot = await getDocs(collection(db, 'abodUsers'));
+        const shopSet = new Set();
+        snapshot.forEach((docSnap) => {
+          const s = docSnap.data()?.shop;
+          if (s != null && String(s).trim()) shopSet.add(String(s).trim());
+        });
+        const stored = (localStorage.getItem('shop') || '').trim();
+        if (stored) shopSet.add(stored);
+        setAvailableShops(Array.from(shopSet).sort((a, b) => a.localeCompare(b, 'ar')));
+      } catch (e) {
+        console.error('loadAvailableShops', e);
+      }
+    })();
   }, []);
 
   const loadDashboardMetrics = useCallback(async () => {
@@ -522,7 +541,7 @@ export default function Reports() {
           <div className={styles.dashboardHeader}>
             <div>
               <h1 className={styles.pageTitle}>التقارير والتحليلات</h1>
-              <p className={styles.dashboardSubtitle}>تقرير الفرع الحالي فقط (حسب جلسة تسجيل الدخول).</p>
+              <p className={styles.dashboardSubtitle}>يمكنك اختيار أي فرع لعرض تقاريره مؤقتًا دون التأثير على فرعك الأساسي.</p>
             </div>
             <button
               type="button"
@@ -541,6 +560,23 @@ export default function Reports() {
           </div>
 
           <section className={styles.toolbar}>
+            <div className={styles.presets}>
+              <span className={styles.toolbarLabel}>الفرع:</span>
+              <select
+                className={styles.toolbarInput}
+                value={homeShop}
+                onChange={(e) => setHomeShop(e.target.value)}
+              >
+                {homeShop && !availableShops.includes(homeShop) && (
+                  <option value={homeShop}>{homeShop}</option>
+                )}
+                {availableShops.map((shop) => (
+                  <option key={shop} value={shop}>
+                    {shop}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className={styles.presets}>
               <span className={styles.toolbarLabel}>فترة سريعة:</span>
               <button type="button" className={styles.presetBtn} onClick={presetToday}>
